@@ -46,6 +46,27 @@ export interface ParsedPolicyServerResult {
   degradedNotice?: string;
 }
 
+const CANONICAL_INSURERS = [
+  'Allianz Hrvatska d.d.',
+  'Croatia osiguranje d.d.',
+  'Generali osiguranje d.d.',
+  'Wiener osiguranje VIG d.d.',
+  'Triglav osiguranje d.d.',
+  'Sava osiguranje d.d.',
+  'Groupama osiguranje d.d.',
+] as const;
+
+function normalizeInsurerName(raw?: string): string {
+  const cleaned = (raw ?? '').trim();
+  if (!cleaned) return 'Croatia osiguranje d.d.';
+  const lower = cleaned.toLowerCase();
+  const matched = CANONICAL_INSURERS.find((canonical) => {
+    const token = canonical.split(' ')[0]!.toLowerCase();
+    return lower.includes(token);
+  });
+  return matched ?? cleaned;
+}
+
 const VALID_LINES = new Set<ProductLine>([
   'auto',
   'imovina',
@@ -487,7 +508,7 @@ export async function runGeminiPolicyOcr(
     }
 
     const extracted: ExtractedPolicyInput = {
-      insurer: parsed.insurer?.trim() || 'Croatia osiguranje d.d.',
+      insurer: normalizeInsurerName(parsed.insurer),
       productLine,
       policyNumber: parsed.policyNumber?.trim() || '',
       expiryDate: validDate,

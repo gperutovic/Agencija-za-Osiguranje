@@ -111,7 +111,7 @@ describe('Vedro Cloudflare Worker API', () => {
                 parts: [
                   {
                     text: JSON.stringify({
-                      insurer: 'Croatia osiguranje d.d.',
+                      insurer: 'CROATIA OSIGURANJE d.d.',
                       productLine: 'auto',
                       policyNumber: 'CRO-AO-2026-991122',
                       expiryDate: '2027-01-15',
@@ -147,10 +147,11 @@ describe('Vedro Cloudflare Worker API', () => {
     expect(res.status).toBe(200);
     const data = (await res.json()) as {
       parsedVia: string;
-      extracted: { policyNumber: string };
+      extracted: { insurer: string; policyNumber: string };
       competingOffers: Array<{ carrierName: string }>;
     };
     expect(data.parsedVia).toBe('gemini_ai');
+    expect(data.extracted.insurer).toBe('Croatia osiguranje d.d.');
     expect(data.extracted.policyNumber).toBe('CRO-AO-2026-991122');
     expect(data.competingOffers.length).toBeGreaterThan(0);
     expect(data.competingOffers.every((o) => !o.carrierName.includes('Croatia'))).toBe(true);

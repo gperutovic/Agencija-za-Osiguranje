@@ -100,7 +100,15 @@ export const SwitchAndSavePage: React.FC = () => {
         storageUrl: result.storageUrl,
         degradedNotice: result.degradedNotice,
       });
-      setFields(result.extracted);
+      const rawInsurer = (result.extracted.insurer || '').trim();
+      const matchedPartner = BRAND_CONFIG.partnerInsurers.find((p) => {
+        const token = p.name.split(' ')[0]!.toLowerCase();
+        return rawInsurer.toLowerCase().includes(token);
+      });
+      setFields({
+        ...result.extracted,
+        insurer: matchedPartner ? matchedPartner.name : rawInsurer ? 'Ostalo osiguranje' : BRAND_CONFIG.partnerInsurers[1]!.name,
+      });
       showToast(
         result.parsedVia === 'gemini_ai'
           ? t('Polica je obrađena pomoću Gemini OCR-a. Provjerite izdvojena polja.', 'Policy extracted via Gemini OCR. Please verify the fields below.')
