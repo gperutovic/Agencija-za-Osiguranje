@@ -19,7 +19,11 @@ import {
   ProductLine,
   SwitchAnalysisRecord,
 } from '../types/domain';
-import { isValidCroatianPhone } from '../utils/croatianValidators';
+import {
+  isValidCroatianPhone,
+  isValidEmail,
+  normalizeCroatianPhone,
+} from '../utils/croatianValidators';
 import { addDaysIso, formatDateHr, formatEur } from '../utils/formatters';
 import { buildCompetingOffersFromExtracted } from '../utils/pricingEngine';
 import { SwitchDocumentIllustration } from '../components/illustrations/EditorialIllustrations';
@@ -131,7 +135,22 @@ export const SwitchAndSavePage: React.FC = () => {
   // Real multi-carrier Pricing Engine computation (never a flat 0.84 multiplier)
   const pricedComparison = useMemo(() => {
     if (!fields) return null;
-    return buildCompetingOffersFromExtracted(fields, language);
+    const safeFields: ExtractedPolicyFields = {
+      ...fields,
+      currentAnnualPremium:
+        Number.isFinite(fields.currentAnnualPremium) && fields.currentAnnualPremium > 0
+          ? fields.currentAnnualPremium
+          : 0,
+      deductible:
+        typeof fields.deductible === 'number' && Number.isFinite(fields.deductible)
+          ? Math.max(0, fields.deductible)
+          : 0,
+      areaSqm:
+        typeof fields.areaSqm === 'number' && Number.isFinite(fields.areaSqm) && fields.areaSqm >= 15
+          ? fields.areaSqm
+          : 70,
+    };
+    return buildCompetingOffersFromExtracted(safeFields, language);
   }, [fields, language]);
 
   const estimatedNewPremium = pricedComparison?.estimatedNewAnnualPremium ?? 0;
@@ -146,11 +165,26 @@ export const SwitchAndSavePage: React.FC = () => {
     if (!fields || !uploadedFileMeta) return;
     setFormError('');
 
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fields.expiryDate)) {
+      setFormError(
+        t('Unesite ispravan datum isteka police (skadencu).', 'Enter a valid policy expiry date.')
+      );
+      return;
+    }
+    if (!Number.isFinite(fields.currentAnnualPremium) || fields.currentAnnualPremium < 10) {
+      setFormError(
+        t(
+          'Unesite trenutnu godišnju premiju (najmanje 10 €).',
+          'Enter your current annual premium (at least €10).'
+        )
+      );
+      return;
+    }
     if (customerName.trim().length < 3) {
       setFormError(t('Unesite ime i prezime.', 'Enter your full name.'));
       return;
     }
-    if (!customerEmail.includes('@')) {
+    if (!isValidEmail(customerEmail)) {
       setFormError(t('Unesite ispravnu e-mail adresu.', 'Enter a valid e-mail address.'));
       return;
     }
@@ -164,6 +198,21 @@ export const SwitchAndSavePage: React.FC = () => {
       return;
     }
 
+    const sanitizedExtracted: ExtractedPolicyFields = {
+      ...fields,
+      currentAnnualPremium: Math.round(fields.currentAnnualPremium * 100) / 100,
+      deductible:
+        typeof fields.deductible === 'number' && Number.isFinite(fields.deductible)
+          ? Math.max(0, fields.deductible)
+          : undefined,
+      areaSqm:
+        fields.productLine === 'imovina' &&
+        typeof fields.areaSqm === 'number' &&
+        Number.isFinite(fields.areaSqm)
+          ? Math.max(5, Math.min(10000, fields.areaSqm))
+          : undefined,
+    };
+
     setIsSaving(true);
     try {
       const saved = await agencyRepository.saveSwitchAnalysis({
@@ -175,13 +224,13 @@ export const SwitchAndSavePage: React.FC = () => {
         parsedVia: uploadedFileMeta.parsedVia,
         confidenceScore: uploadedFileMeta.confidenceScore,
         warnings: uploadedFileMeta.warnings,
-        extractedPolicy: fields,
+        extractedPolicy: sanitizedExtracted,
         estimatedNewAnnualPremium: estimatedNewPremium,
         estimatedAnnualSavings: estimatedSavings,
         reminderScheduledFor: reminderDate,
         customerName: customerName.trim(),
         customerEmail: customerEmail.trim(),
-        customerPhone: customerPhone.trim(),
+        customerPhone: normalizeCroatianPhone(customerPhone),
       });
       setSavedRecord(saved);
       showToast(
@@ -382,15 +431,16 @@ export const SwitchAndSavePage: React.FC = () => {
                       : t('Trenutna godišnja premija (€)', 'Current annual premium (€)')
                   }
                   type="number"
-                  min={20}
+                  min={10}
                   step={5}
-                  value={fields.currentAnnualPremium}
-                  onChange={(e) =>
+                  value={Number.isNaN(fields.currentAnnualPremium) ? '' : fields.currentAnnualPremium}
+                  onChange={(e) => {
+                    const raw = e.target.value;
                     setFields({
                       ...fields,
-                      currentAnnualPremium: Math.max(20, Number(e.target.value) || 0),
-                    })
-                  }
+                      currentAnnualPremium: raw === '' ? Number.NaN : Number(raw),
+                    });
+                  }}
                   className={isLowConfidence('currentAnnualPremium') ? 'border-status-warning' : ''}
                   tabular
                 />
@@ -400,10 +450,18 @@ export const SwitchAndSavePage: React.FC = () => {
                   type="number"
                   min={0}
                   step={50}
-                  value={fields.deductible ?? 0}
-                  onChange={(e) =>
-                    setFields({ ...fields, deductible: Math.max(0, Number(e.target.value) || 0) })
+                  value={
+                    fields.deductible === undefined || Number.isNaN(fields.deductible)
+                      ? ''
+                      : fields.deductible
                   }
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setFields({
+                      ...fields,
+                      deductible: raw === '' ? Number.NaN : Math.max(0, Number(raw)),
+                    });
+                  }}
                   tabular
                 />
 
@@ -425,10 +483,18 @@ export const SwitchAndSavePage: React.FC = () => {
                     type="number"
                     min={15}
                     max={500}
-                    value={fields.areaSqm ?? 70}
-                    onChange={(e) =>
-                      setFields({ ...fields, areaSqm: Math.max(15, Number(e.target.value) || 70) })
+                    value={
+                      fields.areaSqm === undefined || Number.isNaN(fields.areaSqm)
+                        ? ''
+                        : fields.areaSqm
                     }
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setFields({
+                        ...fields,
+                        areaSqm: raw === '' ? Number.NaN : Number(raw),
+                      });
+                    }}
                     tabular
                   />
                 ) : null}

@@ -1,24 +1,28 @@
 import React from 'react';
 import { AlertCircle, RefreshCw } from 'lucide-react';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { Button } from './Button';
 
-export const CardSkeleton: React.FC<{ rows?: number }> = ({ rows = 3 }) => (
-  <div className="space-y-3" aria-busy="true" aria-label="Učitavanje podataka">
-    {Array.from({ length: rows }).map((_, idx) => (
-      <div
-        key={idx}
-        className="rounded-editorial bg-canvas border border-hairline p-6 space-y-3 animate-pulse"
-      >
-        <div className="flex items-center justify-between gap-4">
-          <div className="h-4 w-40 rounded bg-canvas-warm" />
-          <div className="h-5 w-20 rounded-pill bg-canvas-warm" />
+export const CardSkeleton: React.FC<{ rows?: number }> = ({ rows = 3 }) => {
+  const { t } = useLanguage();
+  return (
+    <div className="space-y-3" aria-busy="true" aria-label={t('Učitavanje podataka', 'Loading data')}>
+      {Array.from({ length: rows }).map((_, idx) => (
+        <div
+          key={idx}
+          className="rounded-editorial bg-canvas border border-hairline p-6 space-y-3 animate-pulse"
+        >
+          <div className="flex items-center justify-between gap-4">
+            <div className="h-4 w-40 rounded bg-canvas-warm" />
+            <div className="h-5 w-20 rounded-pill bg-canvas-warm" />
+          </div>
+          <div className="h-5 w-2/3 rounded bg-canvas-warm" />
+          <div className="h-3.5 w-1/2 rounded bg-canvas-warm" />
         </div>
-        <div className="h-5 w-2/3 rounded bg-canvas-warm" />
-        <div className="h-3.5 w-1/2 rounded bg-canvas-warm" />
-      </div>
-    ))}
-  </div>
-);
+      ))}
+    </div>
+  );
+};
 
 export const PageSkeleton: React.FC = () => (
   <div className="max-w-5xl mx-auto px-4 sm:px-6 py-16 space-y-6 animate-pulse" aria-busy="true">

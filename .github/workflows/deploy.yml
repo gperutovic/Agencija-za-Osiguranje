@@ -1,4 +1,4 @@
-name: CI/CD Pipeline - Build & Deploy to Firebase Hosting
+name: CI/CD Pipeline - Test, Build & Deploy Vedro Platform
 
 on:
   push:
@@ -12,28 +12,58 @@ on:
   workflow_dispatch:
 
 jobs:
-  build_and_deploy:
-    name: Build Directly in GitHub & Deploy to Firebase
+  verify_and_deploy:
+    name: Typecheck, Test, Build & Deploy to Firebase
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: 'npm'
 
-      - name: Install Dependencies
+      - name: Setup Java 21 (Firebase Local Emulators)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install Frontend Dependencies
         run: npm ci
 
-      - name: Strict Typecheck
+      - name: Frontend Strict Typecheck
         run: npm run typecheck
 
-      - name: Build Production Assets Directly inside GitHub
+      - name: Frontend Unit Tests (Validators, Pricing Engine, Vector PDFs)
+        run: npm run test
+
+      - name: Build Production Frontend Bundle
         run: npm run build
+
+      - name: Install Cloud Functions Dependencies
+        working-directory: functions
+        run: npm ci
+
+      - name: Cloud Functions Typecheck & Build
+        working-directory: functions
+        run: |
+          npm run typecheck
+          npm run build
+
+      - name: Cloud Functions Unit Tests
+        working-directory: functions
+        run: npm run test
+
+      - name: Security Rules Unit Tests (Firestore & Storage Emulators)
+        run: |
+          npx -y firebase-tools@latest emulators:exec \
+            --only firestore,storage \
+            --project demo-vedro-rules-test \
+            "npm run test:rules"
 
       - name: Archive Production Artifacts
         uses: actions/upload-artifact@v4
@@ -41,18 +71,64 @@ jobs:
           name: dist-build
           path: dist
 
-      - name: Deploy to Firebase Hosting
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
-        uses: FirebaseExtended/action-hosting-deploy@v0
-        with:
-          repoToken: '${{ secrets.GITHUB_TOKEN }}'
-          firebaseServiceAccount: '${{ secrets.FIREBASE_SERVICE_ACCOUNT }}'
-          channelId: live
-          projectId: agencija-za-osiguranje
-        continue-on-error: true
-
-      - name: Fallback Deploy via Firebase Token (if configured)
-        if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && env.FIREBASE_TOKEN != ''
+      - name: Deploy Hosting, Firestore Rules & Indexes to Firebase
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
-        run: npx firebase-tools deploy --only hosting --token "$FIREBASE_TOKEN" --project agencija-za-osiguranje
+        run: |
+          set -euo pipefail
+          AUTH_ARGS=()
+          TMP_SA=""
+          cleanup() {
+            if [ -n "$TMP_SA" ] && [ -f "$TMP_SA" ]; then rm -f "$TMP_SA"; fi
+          }
+          trap cleanup EXIT
+
+          if [ -n "${FIREBASE_SERVICE_ACCOUNT:-}" ]; then
+            TMP_SA="$(mktemp)"
+            printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$TMP_SA"
+            export GOOGLE_APPLICATION_CREDENTIALS="$TMP_SA"
+          elif [ -n "${FIREBASE_TOKEN:-}" ]; then
+            AUTH_ARGS=(--token "$FIREBASE_TOKEN")
+          else
+            echo "::warning::Neither FIREBASE_SERVICE_ACCOUNT nor FIREBASE_TOKEN is configured; skipping Firebase deploy."
+            exit 0
+          fi
+
+          npx -y firebase-tools@latest deploy \
+            --only hosting,firestore:rules,firestore:indexes \
+            --project agencija-za-osiguranje \
+            --non-interactive \
+            "${AUTH_ARGS[@]}"
+
+      - name: Deploy Cloud Storage Rules & Cloud Functions v2 (Requires Blaze + Storage Enabled)
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        continue-on-error: true
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          AUTH_ARGS=()
+          TMP_SA=""
+          cleanup() {
+            if [ -n "$TMP_SA" ] && [ -f "$TMP_SA" ]; then rm -f "$TMP_SA"; fi
+          }
+          trap cleanup EXIT
+
+          if [ -n "${FIREBASE_SERVICE_ACCOUNT:-}" ]; then
+            TMP_SA="$(mktemp)"
+            printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$TMP_SA"
+            export GOOGLE_APPLICATION_CREDENTIALS="$TMP_SA"
+          elif [ -n "${FIREBASE_TOKEN:-}" ]; then
+            AUTH_ARGS=(--token "$FIREBASE_TOKEN")
+          else
+            exit 0
+          fi
+
+          npx -y firebase-tools@latest deploy \
+            --only storage,functions \
+            --project agencija-za-osiguranje \
+            --non-interactive \
+            "${AUTH_ARGS[@]}"

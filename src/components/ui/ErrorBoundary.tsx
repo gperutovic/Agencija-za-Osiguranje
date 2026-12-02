@@ -1,11 +1,19 @@
 import React from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
-import { BRAND_CONFIG } from '../../config/brand';
+import { BRAND_CONFIG, storageKey } from '../../config/brand';
 import { Button } from './Button';
 
 interface ErrorBoundaryState {
   hasError: boolean;
   message: string;
+}
+
+function isEnglishSaved(): boolean {
+  try {
+    return localStorage.getItem(storageKey('lang_v1')) === 'en';
+  } catch {
+    return false;
+  }
 }
 
 export class ErrorBoundary extends React.Component<
@@ -17,18 +25,20 @@ export class ErrorBoundary extends React.Component<
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     return {
       hasError: true,
-      message: error?.message || 'Došlo je do neočekivane pogreške u aplikaciji.',
+      message: error?.message || 'Unexpected application error.',
     };
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
-    console.error('[Vedro ErrorBoundary]', error, info.componentStack);
+    console.error(`[${BRAND_CONFIG.brandName} ErrorBoundary]`, error, info.componentStack);
   }
 
   render(): React.ReactNode {
     if (!this.state.hasError) {
       return this.props.children;
     }
+
+    const isEn = isEnglishSaved();
 
     return (
       <div className="min-h-screen bg-canvas-warm flex items-center justify-center p-6">
@@ -37,10 +47,13 @@ export class ErrorBoundary extends React.Component<
             <AlertTriangle className="w-5 h-5" strokeWidth={1.75} />
           </div>
           <div className="space-y-2">
-            <h1 className="font-display text-3xl text-ink">Nešto je pošlo po krivu</h1>
+            <h1 className="font-display text-3xl text-ink">
+              {isEn ? 'Something went wrong' : 'Nešto je pošlo po krivu'}
+            </h1>
             <p className="text-sm text-ink-secondary leading-relaxed">
-              Došlo je do privremene pogreške pri prikazu stranice. Vaši spremljeni podaci u{' '}
-              {BRAND_CONFIG.brandName} sustavu su sigurni.
+              {isEn
+                ? `A temporary error occurred while displaying this page. Your saved data in ${BRAND_CONFIG.brandName} remains safe.`
+                : `Došlo je do privremene pogreške pri prikazu stranice. Vaši spremljeni podaci u ${BRAND_CONFIG.brandName} sustavu su sigurni.`}
             </p>
           </div>
           <div className="flex flex-col sm:flex-row gap-2.5 justify-center">
@@ -51,7 +64,7 @@ export class ErrorBoundary extends React.Component<
               }}
             >
               <RefreshCw className="w-4 h-4" strokeWidth={1.75} />
-              <span>Osvježi stranicu</span>
+              <span>{isEn ? 'Refresh page' : 'Osvježi stranicu'}</span>
             </Button>
             <Button
               variant="outline"
@@ -60,7 +73,7 @@ export class ErrorBoundary extends React.Component<
                 window.location.href = '/';
               }}
             >
-              Naslovnica
+              {isEn ? 'Homepage' : 'Naslovnica'}
             </Button>
           </div>
         </div>

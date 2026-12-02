@@ -113,12 +113,25 @@ function readDemoStore<T>(key: string, fallback: T[]): T[] {
   }
 }
 
+const demoStoreListeners = new Set<() => void>();
+
+function notifyDemoStoreListeners(): void {
+  demoStoreListeners.forEach((fn) => {
+    try {
+      fn();
+    } catch {
+      // ignore subscriber callback error
+    }
+  });
+}
+
 function writeDemoStore<T>(key: string, items: T[]): void {
   try {
     localStorage.setItem(key, JSON.stringify(items));
   } catch {
     // ignore private-mode quota error in dev demo store
   }
+  notifyDemoStoreListeners();
 }
 
 function makeRef(prefix: string): string {
@@ -127,7 +140,10 @@ function makeRef(prefix: string): string {
 }
 
 function sanitizeFileName(raw: string): string {
-  return raw.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 100);
+  return raw
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .replace(/\.{2,}/g, '.')
+    .slice(0, 100);
 }
 
 /**
@@ -202,6 +218,7 @@ export interface ClientWorkspaceSnapshot {
   policies: PolicyRecord[];
   claims: ClaimRecord[];
   quotes: QuoteSubmission[];
+  switchAnalyses: SwitchAnalysisRecord[];
   messages: AdvisorThreadMessage[];
 }
 
@@ -264,6 +281,11 @@ export const agencyRepository = {
     const now = new Date().toISOString();
     const record: QuoteSubmission = sanitizeForFirestore({
       ...input,
+      customer: {
+        ...input.customer,
+        fullName: input.customer.fullName.trim(),
+        email: input.customer.email.trim().toLowerCase(),
+      },
       userId: firebaseAuth.currentUser?.uid ?? (USE_LOCAL_DEMO_STORE ? input.userId : undefined),
       id: `quote-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       referenceNumber: makeRef('PON'),
@@ -288,7 +310,7 @@ export const agencyRepository = {
 
   async updateQuotePipeline(
     quoteId: string,
-    patch: { status?: QuotePipelineStatus; assignedAgent?: string; notes?: string; policyId?: string }
+    patch: { status?: QuotePipelineStatus; assignedAgent?: string; notes?: string; policyId?: string; userId?: string }
   ): Promise<void> {
     const now = new Date().toISOString();
     const cleaned = sanitizeForFirestore({ ...patch, updatedAt: now });
@@ -331,6 +353,9 @@ export const agencyRepository = {
     const now = new Date().toISOString();
     const record: SwitchAnalysisRecord = sanitizeForFirestore({
       ...input,
+      customerName: input.customerName?.trim() || undefined,
+      customerEmail: input.customerEmail?.trim().toLowerCase() || undefined,
+      warnings: input.warnings?.map((w) => w.trim().slice(0, 390)).filter(Boolean).slice(0, 10),
       userId: firebaseAuth.currentUser?.uid ?? (USE_LOCAL_DEMO_STORE ? input.userId : undefined),
       id: `sw-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       referenceNumber: makeRef('USP'),
@@ -486,12 +511,12 @@ export const agencyRepository = {
   },
 
   async createPolicy(
-    input: Omit<PolicyRecord, 'id' | 'endorsements' | 'createdAt' | 'updatedAt'>
+    input: Omit<PolicyRecord, 'id' | 'endorsements' | 'createdAt' | 'updatedAt'> & { id?: string }
   ): Promise<PolicyRecord> {
     const now = new Date().toISOString();
     const record: PolicyRecord = sanitizeForFirestore({
       ...input,
-      id: `pol-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      id: input.id || `pol-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       endorsements: [],
       createdAt: now,
       updatedAt: now,
@@ -552,7 +577,7 @@ export const agencyRepository = {
       const existing = snap.data() as PolicyRecord;
       const nextStatus =
         type === 'renewal_request' &&
-        (existing.status === 'active' || existing.status === 'expiring_soon')
+        (existing.status === 'active' || existing.status === 'expiring_soon' || existing.status === 'expired')
           ? 'pending_renewal'
           : existing.status;
       const nextEndorsements = [endorsement, ...(existing.endorsements ?? [])];
@@ -758,18 +783,22 @@ export const agencyRepository = {
     let persistedPath: string | undefined;
 
     if (!USE_LOCAL_DEMO_STORE) {
-      try {
-        const fileRef = ref(firebaseStorage, storagePath);
-        await uploadBytes(fileRef, file, {
-          contentType: file.type || 'application/octet-stream',
-          customMetadata: uid ? { ownerUid: uid } : {},
-        });
-        persistedPath = storagePath;
-        if (uid) {
+      // Signed-in clients upload directly to their tenant-scoped path; guests use short-lived signed upload URLs
+      if (uid) {
+        try {
+          const fileRef = ref(firebaseStorage, storagePath);
+          await uploadBytes(fileRef, file, {
+            contentType: file.type || 'application/octet-stream',
+            customMetadata: { ownerUid: uid },
+          });
+          persistedPath = storagePath;
           storageUrl = await getDownloadURL(fileRef);
+        } catch {
+          // Fall through to signed upload URL below
         }
-      } catch {
-        // Fallback: request a short-lived signed upload URL from backend API for guests
+      }
+
+      if (!persistedPath) {
         try {
           const headers = await buildAuthApiHeaders();
           const res = await fetch(`${API_BASE}/api/storage/signed-upload`, {
@@ -783,11 +812,18 @@ export const agencyRepository = {
               sizeBytes: file.size,
             }),
           });
-          if (res.ok) {
-            const signed = (await res.json()) as { storagePath: string; uploadUrl: string };
+          if (res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
+            const signed = (await res.json()) as {
+              storagePath: string;
+              uploadUrl: string;
+              requiredHeaders?: Record<string, string>;
+            };
             const putRes = await fetch(signed.uploadUrl, {
               method: 'PUT',
-              headers: { 'Content-Type': file.type || 'image/jpeg' },
+              headers: {
+                'Content-Type': file.type || 'image/jpeg',
+                ...(signed.requiredHeaders ?? {}),
+              },
               body: file,
             });
             if (putRes.ok) {
@@ -795,14 +831,14 @@ export const agencyRepository = {
             }
           }
         } catch {
-          // Keep tiny thumbnail if Cloud Storage bucket is not provisioned yet
+          // Keep tiny thumbnail if Cloud Storage / signed-upload API is not provisioned yet
         }
       }
     }
 
     return sanitizeForFirestore({
       id: `att-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      name: file.name,
+      name: file.name.slice(0, 200),
       mimeType: file.type || 'application/octet-stream',
       sizeBytes: file.size,
       previewDataUrl,
@@ -810,6 +846,69 @@ export const agencyRepository = {
       storagePath: persistedPath,
       uploadedAt: new Date().toISOString(),
     });
+  },
+
+  async uploadSwitchPolicyFile(
+    analysisId: string,
+    file: File
+  ): Promise<{ storagePath: string; storageUrl?: string; uploadToken?: string } | null> {
+    if (USE_LOCAL_DEMO_STORE) return null;
+    const safeName = sanitizeFileName(file.name);
+    const uid = firebaseAuth.currentUser?.uid;
+    const storagePath = uid
+      ? `users/${uid}/switch/${Date.now()}-${safeName}`
+      : `switch-policies/${analysisId}/${Date.now()}-${safeName}`;
+
+    // Guests use signed upload URL so backend issues a matching single-session uploadToken
+    if (uid) {
+      try {
+        const fileRef = ref(firebaseStorage, storagePath);
+        await uploadBytes(fileRef, file, {
+          contentType: file.type || 'application/pdf',
+          customMetadata: { ownerUid: uid },
+        });
+        const storageUrl = await getDownloadURL(fileRef);
+        return { storagePath, storageUrl };
+      } catch {
+        // Fall through to signed upload URL
+      }
+    }
+
+    try {
+      const headers = await buildAuthApiHeaders();
+      const res = await fetch(`${API_BASE}/api/storage/signed-upload`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          folder: 'switch-policies',
+          entityId: analysisId,
+          fileName: safeName,
+          mimeType: file.type || 'application/pdf',
+          sizeBytes: file.size,
+        }),
+      });
+      if (!res.ok) return null;
+      const signed = (await res.json()) as {
+        storagePath: string;
+        uploadUrl: string;
+        requiredHeaders?: Record<string, string>;
+        uploadToken?: string;
+      };
+      const putRes = await fetch(signed.uploadUrl, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': file.type || 'application/pdf',
+          ...(signed.requiredHeaders ?? {}),
+        },
+        body: file,
+      });
+      if (putRes.ok) {
+        return { storagePath: signed.storagePath, uploadToken: signed.uploadToken };
+      }
+    } catch {
+      // Storage unavailable
+    }
+    return null;
   },
 
   async resolveAttachmentDownloadUrl(att: ClaimAttachment): Promise<string | null> {
@@ -830,6 +929,8 @@ export const agencyRepository = {
     const now = new Date().toISOString();
     const record: ClaimRecord = sanitizeForFirestore({
       ...input,
+      claimantName: input.claimantName.trim(),
+      claimantEmail: input.claimantEmail.trim().toLowerCase(),
       userId: firebaseAuth.currentUser?.uid ?? (USE_LOCAL_DEMO_STORE ? input.userId : undefined),
       id: `claim-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       referenceNumber: makeRef('STETA'),
@@ -974,6 +1075,8 @@ export const agencyRepository = {
     const now = new Date().toISOString();
     const record: AiEscalationRecord = sanitizeForFirestore({
       ...input,
+      customerName: input.customerName.trim(),
+      customerEmail: input.customerEmail.trim().toLowerCase(),
       userId: firebaseAuth.currentUser?.uid ?? (USE_LOCAL_DEMO_STORE ? input.userId : undefined),
       id: `esc-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       referenceNumber: makeRef('SAV'),
@@ -1101,6 +1204,8 @@ export const agencyRepository = {
     const now = new Date().toISOString();
     const record: ComplaintRecord = sanitizeForFirestore({
       ...input,
+      fullName: input.fullName.trim(),
+      email: input.email.trim().toLowerCase(),
       id: `comp-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       protocolNumber: makeRef('PRIG'),
       status: 'received',
@@ -1134,8 +1239,8 @@ export const agencyRepository = {
     const now = new Date().toISOString();
     const cleaned = sanitizeForFirestore({
       status: patch.status,
-      assignedAgent: patch.assignedAgent?.trim() || undefined,
-      resolutionNotes: patch.resolutionNotes?.trim() || undefined,
+      assignedAgent: patch.assignedAgent !== undefined ? patch.assignedAgent.trim() : undefined,
+      resolutionNotes: patch.resolutionNotes !== undefined ? patch.resolutionNotes.trim() : undefined,
       updatedAt: now,
     });
 
@@ -1162,21 +1267,31 @@ export const agencyRepository = {
     onError: (err: RepositoryError) => void
   ): Unsubscribe {
     if (USE_LOCAL_DEMO_STORE) {
-      onData({
-        policies: readDemoStore<PolicyRecord>(DEMO_KEYS.policies, SEED_POLICIES).filter(
-          (p) => p.userId === userId
-        ),
-        claims: readDemoStore<ClaimRecord>(DEMO_KEYS.claims, SEED_CLAIMS).filter(
-          (c) => c.userId === userId
-        ),
-        quotes: readDemoStore<QuoteSubmission>(DEMO_KEYS.quotes, SEED_QUOTES).filter(
-          (q) => q.userId === userId
-        ),
-        messages: readDemoStore<AdvisorThreadMessage>(DEMO_KEYS.messages, SEED_MESSAGES).filter(
-          (m) => m.threadUserId === userId
-        ),
-      });
-      return () => {};
+      const emit = () => {
+        onData({
+          policies: readDemoStore<PolicyRecord>(DEMO_KEYS.policies, SEED_POLICIES).filter(
+            (p) => p.userId === userId
+          ),
+          claims: readDemoStore<ClaimRecord>(DEMO_KEYS.claims, SEED_CLAIMS).filter(
+            (c) => c.userId === userId
+          ),
+          quotes: readDemoStore<QuoteSubmission>(DEMO_KEYS.quotes, SEED_QUOTES).filter(
+            (q) => q.userId === userId
+          ),
+          switchAnalyses: readDemoStore<SwitchAnalysisRecord>(
+            DEMO_KEYS.switches,
+            SEED_SWITCH_ANALYSES
+          ).filter((s) => s.userId === userId),
+          messages: readDemoStore<AdvisorThreadMessage>(DEMO_KEYS.messages, SEED_MESSAGES).filter(
+            (m) => m.threadUserId === userId
+          ),
+        });
+      };
+      emit();
+      demoStoreListeners.add(emit);
+      return () => {
+        demoStoreListeners.delete(emit);
+      };
     }
 
     const unsubs: Unsubscribe[] = [
@@ -1213,6 +1328,21 @@ export const agencyRepository = {
       ),
       onSnapshot(
         query(
+          collection(firestoreDb, 'switch_analyses'),
+          where('userId', '==', userId),
+          orderBy('createdAt', 'desc')
+        ),
+        (snap) =>
+          onData({
+            switchAnalyses: snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<SwitchAnalysisRecord, 'id'>),
+            })),
+          }),
+        (err) => onError(mapFirestoreError(err, 'Greška sinkronizacije analiza polica.'))
+      ),
+      onSnapshot(
+        query(
           collection(firestoreDb, 'messages'),
           where('threadUserId', '==', userId),
           orderBy('createdAt', 'asc')
@@ -1238,17 +1368,23 @@ export const agencyRepository = {
     onError: (err: RepositoryError) => void
   ): Unsubscribe {
     if (USE_LOCAL_DEMO_STORE) {
-      onData({
-        quotes: readDemoStore<QuoteSubmission>(DEMO_KEYS.quotes, SEED_QUOTES),
-        switches: readDemoStore<SwitchAnalysisRecord>(DEMO_KEYS.switches, SEED_SWITCH_ANALYSES),
-        escalations: readDemoStore<AiEscalationRecord>(DEMO_KEYS.escalations, SEED_ESCALATIONS),
-        policies: readDemoStore<PolicyRecord>(DEMO_KEYS.policies, SEED_POLICIES),
-        claims: readDemoStore<ClaimRecord>(DEMO_KEYS.claims, SEED_CLAIMS),
-        complaints: readDemoStore<ComplaintRecord>(DEMO_KEYS.complaints, SEED_COMPLAINTS),
-        messages: readDemoStore<AdvisorThreadMessage>(DEMO_KEYS.messages, SEED_MESSAGES),
-        users: readDemoStore<UserProfile>(DEMO_KEYS.users, SEED_USERS),
-      });
-      return () => {};
+      const emit = () => {
+        onData({
+          quotes: readDemoStore<QuoteSubmission>(DEMO_KEYS.quotes, SEED_QUOTES),
+          switches: readDemoStore<SwitchAnalysisRecord>(DEMO_KEYS.switches, SEED_SWITCH_ANALYSES),
+          escalations: readDemoStore<AiEscalationRecord>(DEMO_KEYS.escalations, SEED_ESCALATIONS),
+          policies: readDemoStore<PolicyRecord>(DEMO_KEYS.policies, SEED_POLICIES),
+          claims: readDemoStore<ClaimRecord>(DEMO_KEYS.claims, SEED_CLAIMS),
+          complaints: readDemoStore<ComplaintRecord>(DEMO_KEYS.complaints, SEED_COMPLAINTS),
+          messages: readDemoStore<AdvisorThreadMessage>(DEMO_KEYS.messages, SEED_MESSAGES),
+          users: readDemoStore<UserProfile>(DEMO_KEYS.users, SEED_USERS),
+        });
+      };
+      emit();
+      demoStoreListeners.add(emit);
+      return () => {
+        demoStoreListeners.delete(emit);
+      };
     }
 
     const unsubs: Unsubscribe[] = [

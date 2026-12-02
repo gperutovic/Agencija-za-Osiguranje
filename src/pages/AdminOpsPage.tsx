@@ -19,6 +19,7 @@ import {
 import { BRAND_CONFIG } from '../config/brand';
 import { IS_DEMO_MODE_ENABLED, useAuth } from '../context/AuthContext';
 import { useLanguage } from '../i18n/LanguageContext';
+import { PRODUCT_MAP } from '../i18n/translations';
 import { agencyRepository, ALLOWED_NEXT_CLAIM_STAGE } from '../services/agencyRepository';
 import {
   AdvisorThreadMessage,
@@ -63,20 +64,47 @@ interface UnifiedPipelineItem {
 
 function summarizeQuoteAsset(q: QuoteSubmission): string {
   switch (q.inputs.productLine) {
-    case 'auto':
-      return `${q.inputs.make} ${q.inputs.model} (${q.inputs.kw} kW, ${q.inputs.plateNumber}) • ${q.inputs.kaskoTier}`;
+    case 'auto': {
+      const tierMap = {
+        ao_only: 'Obvezni AO',
+        mini_kasko: 'AO + Mini Kasko',
+        full_kasko: 'AO + Puni Kasko',
+      } as const;
+      return `${q.inputs.make} ${q.inputs.model} (${q.inputs.kw} kW, ${q.inputs.plateNumber}) • ${tierMap[q.inputs.kaskoTier]}`;
+    }
     case 'imovina':
-      return `${q.inputs.propertyType === 'kuca' ? 'Kuća' : 'Stan'} ${q.inputs.areaSqm} m², ${q.inputs.city} (${q.inputs.postalCode})`;
-    case 'zdravstveno':
-      return `Zdravstveno (${q.inputs.planTier}) • ${q.inputs.familyMembers} osiguranika`;
+      return `${q.inputs.propertyType === 'kuca' ? 'Kuća' : 'Stan'} ${q.inputs.areaSqm} m², ${q.inputs.city} (${q.inputs.postalCode})${q.inputs.includeEarthquake ? ' • Potres' : ''}`;
+    case 'zdravstveno': {
+      const planMap = {
+        dopunsko: 'Dopunsko',
+        dodatno: 'Dodatno privatno',
+        kombinirano: 'Dopunsko + Dodatno',
+      } as const;
+      return `Zdravstveno (${planMap[q.inputs.planTier]}) • ${q.inputs.familyMembers} osiguranika`;
+    }
     case 'zivotno':
       return `Životno osiguranje • svota ${formatEur(q.inputs.sumInsured)} (${q.inputs.termYears} god.)`;
-    case 'putno':
-      return `Putno (${q.inputs.destination}) • ${q.inputs.days} dana, ${q.inputs.travelers} putnika`;
-    case 'ljubimci':
-      return `Ljubimac (${q.inputs.petType}, ${q.inputs.breedSize})`;
-    case 'poslovno':
-      return `Poslovno (${q.inputs.companyType}, ${q.inputs.employees} zap.)`;
+    case 'putno': {
+      const destMap = {
+        eu: 'Europa i Mediteran',
+        world_excl_us: 'Svijet bez SAD/Kanade',
+        world_incl_us: 'Cijeli svijet',
+      } as const;
+      return `Putno (${destMap[q.inputs.destination]}) • ${q.inputs.days} dana, ${q.inputs.travelers} putnika`;
+    }
+    case 'ljubimci': {
+      const species = q.inputs.petType === 'dog' ? 'Pas' : 'Mačka';
+      const sizeMap = { small: 'mali', medium: 'srednji', large: 'veliki' } as const;
+      return `Ljubimac (${species}, ${sizeMap[q.inputs.breedSize]})`;
+    }
+    case 'poslovno': {
+      const compMap = {
+        obrt: 'Obrt',
+        doo: 'd.o.o. / j.d.o.o.',
+        slobodna_djelatnost: 'Slobodna djelatnost',
+      } as const;
+      return `Poslovno (${compMap[q.inputs.companyType]}, ${q.inputs.employees} zap.)`;
+    }
   }
 }
 
@@ -171,21 +199,25 @@ export const AdminOpsPage: React.FC = () => {
   ];
 
   const unifiedPipeline = useMemo<UnifiedPipelineItem[]>(() => {
-    const qItems: UnifiedPipelineItem[] = quotes.map((q) => ({
-      id: q.id,
-      referenceNumber: q.referenceNumber,
-      kind: 'quote',
-      sourceLabel: t('90s Kalkulator', '90s Quote'),
-      customerName: q.customer.fullName,
-      customerEmail: q.customer.email,
-      customerPhone: q.customer.phone,
-      summary: `${q.selectedOffer.carrierShortName} (${q.productLine})`,
-      valueEur: q.selectedOffer.annualPrice,
-      status: q.status,
-      assignedAgent: q.assignedAgent,
-      createdAt: q.createdAt,
-      quote: q,
-    }));
+    const qItems: UnifiedPipelineItem[] = quotes.map((q) => {
+      const lineMeta = PRODUCT_MAP[q.productLine];
+      const lineName = language === 'en' ? lineMeta.nameEn : lineMeta.nameHr;
+      return {
+        id: q.id,
+        referenceNumber: q.referenceNumber,
+        kind: 'quote',
+        sourceLabel: t('90s Kalkulator', '90s Quote'),
+        customerName: q.customer.fullName,
+        customerEmail: q.customer.email,
+        customerPhone: q.customer.phone,
+        summary: `${q.selectedOffer.carrierShortName} (${lineName})`,
+        valueEur: q.selectedOffer.annualPrice,
+        status: q.status,
+        assignedAgent: q.assignedAgent,
+        createdAt: q.createdAt,
+        quote: q,
+      };
+    });
 
     const sItems: UnifiedPipelineItem[] = switches.map((s) => ({
       id: s.id,
@@ -221,7 +253,7 @@ export const AdminOpsPage: React.FC = () => {
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
     return statusFilter === 'all' ? merged : merged.filter((i) => i.status === statusFilter);
-  }, [quotes, switches, escalations, statusFilter, t]);
+  }, [quotes, switches, escalations, statusFilter, language, t]);
 
   const renewingPolicies = useMemo(() => {
     return policies
@@ -336,6 +368,21 @@ export const AdminOpsPage: React.FC = () => {
         if (diff > 0 && diff < 60 * 24 * 14) responseDiffsMin.push(diff);
       }
     }
+    for (const th of messageThreads) {
+      const firstClientIdx = th.messages.findIndex((m) => m.senderRole === 'client');
+      if (firstClientIdx >= 0) {
+        const firstAgentReply = th.messages
+          .slice(firstClientIdx + 1)
+          .find((m) => m.senderRole === 'agent');
+        if (firstAgentReply) {
+          const diff =
+            (new Date(firstAgentReply.createdAt).getTime() -
+              new Date(th.messages[firstClientIdx]!.createdAt).getTime()) /
+            60_000;
+          if (diff > 0 && diff < 60 * 24 * 14) responseDiffsMin.push(diff);
+        }
+      }
+    }
     const avgResponseMin =
       responseDiffsMin.length > 0
         ? Math.round(responseDiffsMin.reduce((a, b) => a + b, 0) / responseDiffsMin.length)
@@ -357,7 +404,7 @@ export const AdminOpsPage: React.FC = () => {
       conversionRate,
       avgResponseDisplay,
     };
-  }, [policies, quotes, claims]);
+  }, [policies, quotes, claims, messageThreads]);
 
   // ROLE PROTECTION GATE (Zero Demo Agent Bypass in Production!)
   if (!isAgent) {
@@ -444,7 +491,6 @@ export const AdminOpsPage: React.FC = () => {
         t(`Ažuriran predmet ${item.referenceNumber}.`, `Updated item ${item.referenceNumber}.`),
         'success'
       );
-      setReloadNonce((n) => n + 1);
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('Ažuriranje nije uspjelo.', 'Update failed.'), 'error');
     }
@@ -468,9 +514,9 @@ export const AdminOpsPage: React.FC = () => {
 
       let policyPdfUrl: string | undefined;
       let policyPdfPath: string | undefined;
-      const tempPolId = `pol-${Date.now()}`;
+      const newPolicyId = `pol-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
       if (polFile) {
-        const uploaded = await agencyRepository.uploadPolicyFile(tempPolId, resolvedClient.uid, polFile);
+        const uploaded = await agencyRepository.uploadPolicyFile(newPolicyId, resolvedClient.uid, polFile);
         policyPdfUrl = uploaded.storageUrl;
         policyPdfPath = uploaded.storagePath;
       }
@@ -478,6 +524,7 @@ export const AdminOpsPage: React.FC = () => {
       const advisor = BRAND_CONFIG.licensedAdvisors.find((a) => a.name === user?.fullName);
 
       const created = await agencyRepository.createPolicy({
+        id: newPolicyId,
         policyNumber: polNumber.trim().toUpperCase(),
         userId: resolvedClient.uid,
         clientName: issuingQuote.customer.fullName,
@@ -511,6 +558,7 @@ export const AdminOpsPage: React.FC = () => {
         status: 'bound',
         policyId: created.id,
         assignedAgent: issuingQuote.assignedAgent || user?.fullName,
+        ...(issuingQuote.userId ? {} : { userId: resolvedClient.uid }),
       });
 
       showToast(
@@ -521,7 +569,6 @@ export const AdminOpsPage: React.FC = () => {
         'success'
       );
       setIssuingQuote(null);
-      setReloadNonce((n) => n + 1);
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('Izdavanje police nije uspjelo.', 'Policy issuance failed.'), 'error');
     } finally {
@@ -538,7 +585,6 @@ export const AdminOpsPage: React.FC = () => {
         user?.fullName || 'Zastupnik'
       );
       showToast(t('Zahtjev za izmjenu označen kao riješen.', 'Endorsement marked completed.'), 'success');
-      setReloadNonce((n) => n + 1);
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('Greška.', 'Action failed.'), 'error');
     }
@@ -554,7 +600,6 @@ export const AdminOpsPage: React.FC = () => {
         ),
         'success'
       );
-      setReloadNonce((n) => n + 1);
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('Greška pri slanju.', 'Failed to send.'), 'error');
     }
@@ -585,7 +630,6 @@ export const AdminOpsPage: React.FC = () => {
       setClaimNote('');
       setClaimEstAmount('');
       setSelectedClaim(null);
-      setReloadNonce((n) => n + 1);
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('Ažuriranje štete nije uspjelo.', 'Claim update failed.'), 'error');
     } finally {
@@ -618,7 +662,6 @@ export const AdminOpsPage: React.FC = () => {
         text: agentReply.trim(),
       });
       setAgentReply('');
-      setReloadNonce((n) => n + 1);
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('Slanje odgovora nije uspjelo.', 'Reply failed.'), 'error');
     } finally {
@@ -655,7 +698,6 @@ export const AdminOpsPage: React.FC = () => {
         'success'
       );
       setEditingComplaint(null);
-      setReloadNonce((n) => n + 1);
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('Ažuriranje prigovora nije uspjelo.', 'Update failed.'), 'error');
     } finally {
@@ -667,6 +709,19 @@ export const AdminOpsPage: React.FC = () => {
     if (status === 'received') return t('Zaprimljeno', 'Received');
     if (status === 'in_review') return t('U obradi', 'In Review');
     return t('Riješeno', 'Resolved');
+  };
+
+  const localizeEndorsementType = (type: PolicyEndorsement['type']) => {
+    switch (type) {
+      case 'add_driver':
+        return t('Dodavanje vozača', 'Add driver');
+      case 'change_address':
+        return t('Promjena adrese', 'Change address');
+      case 'add_coverage':
+        return t('Proširenje pokrića', 'Add coverage');
+      case 'renewal_request':
+        return t('Zahtjev za obnovu', 'Renewal request');
+    }
   };
 
   return (
@@ -867,7 +922,10 @@ export const AdminOpsPage: React.FC = () => {
                               <div className="text-xs text-ink-secondary line-clamp-2">{item.summary}</div>
                               {item.valueEur ? (
                                 <div className="text-xs font-bold text-ink tabular-nums mt-1">
-                                  {formatEur(item.valueEur)} / {t('god.', 'yr.')}
+                                  {formatEur(item.valueEur)} /{' '}
+                                  {item.quote?.productLine === 'putno'
+                                    ? t('putovanje', 'trip')
+                                    : t('god.', 'yr.')}
                                 </div>
                               ) : null}
                             </div>
@@ -907,7 +965,7 @@ export const AdminOpsPage: React.FC = () => {
                                 aria-label={`Agent ${item.referenceNumber}`}
                                 onChange={(e) =>
                                   void handleUpdatePipelineItem(item, {
-                                    assignedAgent: e.target.value || undefined,
+                                    assignedAgent: e.target.value,
                                   })
                                 }
                                 className="h-8 rounded border border-hairline bg-canvas px-1.5 text-[11px] text-ink"
@@ -1053,7 +1111,7 @@ export const AdminOpsPage: React.FC = () => {
                               ? t('Riješeno', 'Completed')
                               : t('Zatraženo', 'Requested')}
                           </Badge>
-                          <Badge variant="neutral">{endorsement.type}</Badge>
+                          <Badge variant="neutral">{localizeEndorsementType(endorsement.type)}</Badge>
                         </div>
                         <div className="text-sm font-semibold text-ink">
                           {policy.clientName} • {policy.carrierName}
@@ -1332,6 +1390,7 @@ export const AdminOpsPage: React.FC = () => {
                   >
                     <input
                       type="text"
+                      maxLength={2000}
                       value={agentReply}
                       onChange={(e) => setAgentReply(e.target.value)}
                       placeholder={t('Odgovorite klijentu...', 'Reply to client...')}
@@ -1383,10 +1442,15 @@ export const AdminOpsPage: React.FC = () => {
                         </Badge>
                         {c.status !== 'resolved' ? (
                           <Badge variant={daysLeft <= 3 ? 'danger' : 'neutral'}>
-                            {t(
-                              `Preostalo ${Math.max(0, daysLeft)} dana (rok ${formatDateHr(c.statutoryDeadlineDate)})`,
-                              `${Math.max(0, daysLeft)}d left (due ${formatDateHr(c.statutoryDeadlineDate)})`
-                            )}
+                            {daysLeft < 0
+                              ? t(
+                                  `ROK PREKORAČEN (${Math.abs(daysLeft)} dana • rok ${formatDateHr(c.statutoryDeadlineDate)})`,
+                                  `OVERDUE by ${Math.abs(daysLeft)}d (due ${formatDateHr(c.statutoryDeadlineDate)})`
+                                )
+                              : t(
+                                  `Preostalo ${daysLeft} dana (rok ${formatDateHr(c.statutoryDeadlineDate)})`,
+                                  `${daysLeft}d left (due ${formatDateHr(c.statutoryDeadlineDate)})`
+                                )}
                           </Badge>
                         ) : null}
                       </div>
@@ -1604,7 +1668,7 @@ export const AdminOpsPage: React.FC = () => {
                 step={10}
                 value={claimEstAmount}
                 onChange={(e) => setClaimEstAmount(e.target.value)}
-                placeholder="npr. 540"
+                placeholder={t('npr. 540', 'e.g. 540')}
                 tabular
               />
 

@@ -32,6 +32,7 @@ import {
 import {
   isValidCroatianPhone,
   isValidCroatianPostalCode,
+  isValidEmail,
   isValidOIB,
 } from '../utils/croatianValidators';
 import { downloadPolicyDocumentPdf } from '../utils/documentGenerator';
@@ -96,6 +97,11 @@ export const ClientPortalPage: React.FC = () => {
 
   const [confirmRenewPolicy, setConfirmRenewPolicy] = useState<PolicyRecord | null>(null);
   const [renewSaving, setRenewSaving] = useState(false);
+  const [previewAttachment, setPreviewAttachment] = useState<{
+    url: string;
+    name: string;
+    isPdf: boolean;
+  } | null>(null);
 
   // Profile Settings State
   const [profName, setProfName] = useState('');
@@ -182,7 +188,7 @@ export const ClientPortalPage: React.FC = () => {
     setAuthError('');
     setResetSent(false);
 
-    if (!email.includes('@')) {
+    if (!isValidEmail(email)) {
       setAuthError(t('Unesite ispravnu e-mail adresu.', 'Enter a valid e-mail address.'));
       return;
     }
@@ -278,7 +284,6 @@ export const ClientPortalPage: React.FC = () => {
         'success'
       );
       setConfirmRenewPolicy(null);
-      setReloadNonce((n) => n + 1);
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('Greška pri obnovi.', 'Renewal failed.'), 'error');
     } finally {
@@ -311,7 +316,6 @@ export const ClientPortalPage: React.FC = () => {
       );
       setEndorsePolicy(null);
       setEndorseNote('');
-      setReloadNonce((n) => n + 1);
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('Spremanje nije uspjelo.', 'Save failed.'), 'error');
     } finally {
@@ -321,6 +325,14 @@ export const ClientPortalPage: React.FC = () => {
 
   const handleAdditionalClaimUpload = async (claimId: string, file: File | undefined) => {
     if (!file || !user) return;
+    const allowedMimes = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
+    if (file.type && !allowedMimes.has(file.type)) {
+      showToast(
+        t('Podržani formati su PDF, JPG, PNG i WEBP.', 'Supported formats: PDF, JPG, PNG, WEBP.'),
+        'error'
+      );
+      return;
+    }
     if (file.size > 10 * 1024 * 1024) {
       showToast(t('Datoteka prelazi 10 MB.', 'File exceeds 10 MB limit.'), 'error');
       return;
@@ -332,7 +344,6 @@ export const ClientPortalPage: React.FC = () => {
         t(`Dokument ${file.name} dodan u prijavu štete.`, `Document ${file.name} attached to claim.`),
         'success'
       );
-      setReloadNonce((n) => n + 1);
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('Prijenos nije uspio.', 'Upload failed.'), 'error');
     }
@@ -344,7 +355,11 @@ export const ClientPortalPage: React.FC = () => {
       showToast(t('Pregled datoteke trenutno nije dostupan.', 'File preview unavailable.'), 'info');
       return;
     }
-    window.open(url, '_blank', 'noopener,noreferrer');
+    setPreviewAttachment({
+      url,
+      name: att.name,
+      isPdf: att.mimeType === 'application/pdf' || att.name.toLowerCase().endsWith('.pdf'),
+    });
   };
 
   const handleSendMessage = async (e: React.FormEvent) => {
@@ -359,7 +374,6 @@ export const ClientPortalPage: React.FC = () => {
         text: newMessage.trim(),
       });
       setNewMessage('');
-      setReloadNonce((n) => n + 1);
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('Slanje poruke nije uspjelo.', 'Failed to send message.'), 'error');
     } finally {
@@ -866,7 +880,9 @@ export const ClientPortalPage: React.FC = () => {
                           {formatEur(pol.annualPremium)}
                         </div>
                         <div className="text-xs text-ink-muted">
-                          {formatEur(pol.monthlyPremium)} {copy.units.perMonthShort}
+                          {pol.productLine === 'putno'
+                            ? copy.units.perTripShort
+                            : `${formatEur(pol.monthlyPremium)} ${copy.units.perMonthShort}`}
                         </div>
                       </div>
                     </div>
@@ -1129,6 +1145,7 @@ export const ClientPortalPage: React.FC = () => {
             >
               <input
                 type="text"
+                maxLength={2000}
                 value={newMessage}
                 onChange={(e) => setNewMessage(e.target.value)}
                 placeholder={t('Napišite poruku svom zastupniku...', 'Write a message to your advisor...')}
@@ -1322,6 +1339,46 @@ export const ClientPortalPage: React.FC = () => {
               `Start renewal for policy ${confirmRenewPolicy.policyNumber} (${confirmRenewPolicy.assetSummary})? A licensed advisor will compare all 7 carriers and prepare your best renewal offer.`
             )}
           </p>
+        ) : null}
+      </Modal>
+
+      {/* Client Claim Attachment Lightbox Modal (safe for both Storage HTTPS URLs & data: thumbnails) */}
+      <Modal
+        isOpen={Boolean(previewAttachment)}
+        onClose={() => setPreviewAttachment(null)}
+        title={previewAttachment?.name ?? t('Pregled dokumenta', 'Attachment Preview')}
+        maxWidthClass="max-w-3xl"
+        footer={
+          previewAttachment ? (
+            <div className="flex justify-end gap-2">
+              <a
+                href={previewAttachment.url}
+                download={previewAttachment.name}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 h-10 px-4 rounded-lg bg-ink text-white text-xs font-semibold hover:bg-ink/90"
+              >
+                <Download className="w-4 h-4" />
+                <span>{t('Preuzmi datoteku', 'Download File')}</span>
+              </a>
+            </div>
+          ) : null
+        }
+      >
+        {previewAttachment ? (
+          previewAttachment.isPdf ? (
+            <iframe
+              src={previewAttachment.url}
+              title={previewAttachment.name}
+              className="w-full h-[65vh] rounded border border-hairline"
+            />
+          ) : (
+            <img
+              src={previewAttachment.url}
+              alt={previewAttachment.name}
+              className="w-full max-h-[65vh] object-contain rounded border border-hairline bg-canvas-warm"
+            />
+          )
         ) : null}
       </Modal>
     </div>

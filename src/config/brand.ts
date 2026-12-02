@@ -33,7 +33,9 @@ export interface BrandConfig {
   oib: string;
   mbs: string;
   courtRegistry: string;
+  courtRegistryEn: string;
   shareCapital: string;
+  shareCapitalEn: string;
   hanfaRegistrationNumber: string;
   hanfaRegistryUrl: string;
   huoMediationUrl: string;
@@ -72,7 +74,9 @@ export const BRAND_CONFIG: BrandConfig = {
   oib: '48291047313',
   mbs: '081429031',
   courtRegistry: 'Trgovački sud u Zagrebu',
+  courtRegistryEn: 'Commercial Court in Zagreb',
   shareCapital: '2.500,00 EUR (uplaćen u cijelosti)',
+  shareCapitalEn: 'EUR 2,500.00 (fully paid in)',
   hanfaRegistrationNumber: 'HR-HANFA-ZO-2026-0412',
   hanfaRegistryUrl: 'https://www.hanfa.hr/registri/registar-distributera-osiguranja-i-reosiguranja/',
   huoMediationUrl: 'https://huo.hr/hr/centar-za-mirenje',

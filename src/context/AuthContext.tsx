@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
   EmailAuthProvider,
@@ -26,6 +26,7 @@ import {
 } from '../services/firebase';
 import { SEED_USERS } from '../services/seedData';
 import { Language, UserProfile, UserRole } from '../types/domain';
+import { normalizeCroatianPhone } from '../utils/croatianValidators';
 
 export const IS_DEMO_MODE_ENABLED = IS_DEMO_MODE;
 
@@ -195,6 +196,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [emailVerified, setEmailVerified] = useState<boolean>(false);
   const [authReady, setAuthReady] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const registrationInFlightRef = useRef<boolean>(false);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(firebaseAuth, async (fbUser) => {
@@ -217,6 +219,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUser(null);
         setEmailVerified(false);
         setAuthReady(true);
+        return;
+      }
+
+      // Avoid racing with registerClient() while it creates the initial /users/{uid} document
+      if (registrationInFlightRef.current) {
         return;
       }
 
@@ -280,6 +287,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     lang: Language = 'hr'
   ): Promise<UserProfile> => {
     setIsLoading(true);
+    registrationInFlightRef.current = true;
     const normalizedEmail = payload.email.trim().toLowerCase();
     const now = new Date().toISOString();
 
@@ -297,7 +305,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         email: normalizedEmail,
         fullName: payload.fullName.trim(),
         role: 'client',
-        phone: payload.phone.trim(),
+        phone: payload.phone.trim() ? normalizeCroatianPhone(payload.phone) : '',
         oib: payload.oib?.trim() || undefined,
         createdAt: now,
         updatedAt: now,
@@ -310,10 +318,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       setUser(profile);
       setEmailVerified(cred.user.emailVerified);
+      setAuthReady(true);
       return profile;
     } catch (err) {
       throw new Error(mapFirebaseAuthError(err, lang));
     } finally {
+      registrationInFlightRef.current = false;
       setIsLoading(false);
     }
   };
@@ -339,14 +349,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const updateProfileData = async (payload: ProfileUpdatePayload): Promise<UserProfile> => {
     if (!user) throw new Error('Niste prijavljeni.');
-    const cleaned = sanitizeForFirestore({
+    const cleaned = {
       fullName: payload.fullName.trim(),
-      phone: payload.phone.trim(),
-      oib: payload.oib?.trim() || undefined,
-      address: payload.address?.trim() || undefined,
-      city: payload.city?.trim() || undefined,
-      postalCode: payload.postalCode?.trim() || undefined,
-    });
+      phone: payload.phone.trim() ? normalizeCroatianPhone(payload.phone) : '',
+      oib: payload.oib?.trim() ?? '',
+      address: payload.address?.trim() ?? '',
+      city: payload.city?.trim() ?? '',
+      postalCode: payload.postalCode?.trim() ?? '',
+    };
     await agencyRepository.updateUserProfile(user.uid, cleaned);
     if (firebaseAuth.currentUser) {
       await updateProfile(firebaseAuth.currentUser, { displayName: cleaned.fullName }).catch(() => {});
@@ -354,6 +364,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const nextUser: UserProfile = {
       ...user,
       ...cleaned,
+      oib: cleaned.oib || undefined,
+      address: cleaned.address || undefined,
+      city: cleaned.city || undefined,
+      postalCode: cleaned.postalCode || undefined,
       updatedAt: new Date().toISOString(),
     };
     setUser(nextUser);

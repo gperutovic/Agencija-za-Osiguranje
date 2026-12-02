@@ -18,7 +18,7 @@ import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
 import { ref, uploadString, getBytes } from 'firebase/storage';
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 
-const PROJECT_ID = 'vedro-rules-test';
+const PROJECT_ID = 'demo-vedro-rules-test';
 const EMULATOR_HOST = process.env.FIRESTORE_EMULATOR_HOST;
 
 const describeWithEmulator = EMULATOR_HOST ? describe : describe.skip;

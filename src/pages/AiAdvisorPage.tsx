@@ -15,7 +15,11 @@ import { useLanguage } from '../i18n/LanguageContext';
 import { agencyRepository } from '../services/agencyRepository';
 import { askInsuranceAdvisor } from '../services/aiService';
 import { AiChatMessage, AiEscalationRecord } from '../types/domain';
-import { isValidCroatianPhone } from '../utils/croatianValidators';
+import {
+  isValidCroatianPhone,
+  isValidEmail,
+  normalizeCroatianPhone,
+} from '../utils/croatianValidators';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
@@ -125,7 +129,7 @@ export const AiAdvisorPage: React.FC = () => {
       setEscError(t('Unesite ime i prezime.', 'Enter your full name.'));
       return;
     }
-    if (!escEmail.includes('@')) {
+    if (!isValidEmail(escEmail)) {
       setEscError(t('Unesite ispravnu e-mail adresu.', 'Enter a valid e-mail address.'));
       return;
     }
@@ -138,15 +142,31 @@ export const AiAdvisorPage: React.FC = () => {
       messages.find((m) => m.sender === 'user')?.text ??
       t('Savjetovanje o odabiru osiguranja', 'Insurance coverage consultation');
 
+    const sanitizedTranscript = messages.slice(-50).map((m) => ({
+      ...m,
+      text: m.text.slice(0, 3900),
+      card: m.card
+        ? {
+            ...m.card,
+            title: m.card.title.slice(0, 150),
+            subtitle: m.card.subtitle.slice(0, 280),
+            bullets: m.card.bullets
+              ?.map((b) => b.trim().slice(0, 280))
+              .filter(Boolean)
+              .slice(0, 10),
+          }
+        : undefined,
+    }));
+
     setEscSaving(true);
     try {
       const record = await agencyRepository.createEscalation({
         userId: user?.uid,
         customerName: escName.trim(),
         customerEmail: escEmail.trim(),
-        customerPhone: escPhone.trim(),
+        customerPhone: normalizeCroatianPhone(escPhone),
         topic: firstUserQuestion.slice(0, 120),
-        transcript: messages,
+        transcript: sanitizedTranscript,
       });
       setSavedEscalation(record);
       showToast(

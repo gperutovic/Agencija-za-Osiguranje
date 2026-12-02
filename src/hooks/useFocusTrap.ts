@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -12,12 +12,17 @@ const FOCUSABLE_SELECTOR = [
 /**
  * Traps keyboard focus inside an open dialog/drawer, locks body scrolling,
  * handles Escape dismissal, and restores focus to the trigger element on close.
+ * Stores `onClose` in a ref so parent re-renders (e.g. typing in controlled inputs)
+ * never tear down the trap or steal focus back to the first button.
  */
 export function useFocusTrap(
   isOpen: boolean,
   containerRef: RefObject<HTMLElement | null>,
   onClose: () => void
 ): void {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!isOpen || typeof document === 'undefined') return;
 
@@ -40,7 +45,7 @@ export function useFocusTrap(
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
         return;
       }
 
@@ -80,5 +85,5 @@ export function useFocusTrap(
       document.body.style.overflow = prevOverflow;
       previouslyFocused?.focus?.();
     };
-  }, [isOpen, containerRef, onClose]);
+  }, [isOpen, containerRef]);
 }

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { X } from 'lucide-react';
 import { storageKey } from '../../config/brand';
@@ -9,6 +9,7 @@ export const COOKIE_CONSENT_KEY = storageKey('cookie_consent_v1');
 
 export const CookieBanner: React.FC = () => {
   const { copy } = useLanguage();
+  const bannerRef = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState<boolean>(() => {
     try {
       return !localStorage.getItem(COOKIE_CONSENT_KEY);
@@ -19,12 +20,30 @@ export const CookieBanner: React.FC = () => {
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    // Keep bottom-right toasts safely above the cookie banner while visible
-    document.documentElement.style.setProperty(
-      '--toast-bottom-offset',
-      visible ? '6.5rem' : '1.25rem'
-    );
+    if (!visible) {
+      document.documentElement.style.setProperty('--toast-bottom-offset', '1.25rem');
+      return;
+    }
+
+    const updateOffset = () => {
+      const height = bannerRef.current?.getBoundingClientRect().height ?? 96;
+      document.documentElement.style.setProperty(
+        '--toast-bottom-offset',
+        `${Math.ceil(height) + 16}px`
+      );
+    };
+
+    updateOffset();
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && bannerRef.current) {
+      observer = new ResizeObserver(updateOffset);
+      observer.observe(bannerRef.current);
+    }
+    window.addEventListener('resize', updateOffset);
+
     return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', updateOffset);
       document.documentElement.style.setProperty('--toast-bottom-offset', '1.25rem');
     };
   }, [visible]);
@@ -45,6 +64,7 @@ export const CookieBanner: React.FC = () => {
 
   return (
     <div
+      ref={bannerRef}
       role="region"
       aria-label={copy.cookieBanner.ariaLabel}
       className="fixed bottom-0 inset-x-0 z-30 bg-canvas border-t border-hairline shadow-elevated"

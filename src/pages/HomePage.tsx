@@ -218,7 +218,9 @@ export const HomePage: React.FC = () => {
                     </span>
                     <span className="text-xs text-ink-secondary font-medium">
                       {product.isSingleTrip
-                        ? `${formatEurWhole(product.startingAnnualEur)} ${copy.units.perYearShort}`
+                        ? language === 'en'
+                          ? 'Single trip'
+                          : 'Jednokratno'
                         : `${formatEurWhole(product.startingAnnualEur)} ${copy.units.perYearShort}`}
                     </span>
                   </div>

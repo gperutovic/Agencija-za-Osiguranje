@@ -1,7 +1,7 @@
 import { getFirestore } from 'firebase-admin/firestore';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { AGENCY_BRAND, FUNCTIONS_REGION, RESEND_API_KEY } from '../config.js';
-import { sendTransactionalEmail } from '../services/emailService.js';
+import { escapeHtml, sendTransactionalEmail } from '../services/emailService.js';
 
 function daysBetween(targetIso: string, now: Date): number {
   const target = new Date(targetIso);
@@ -36,7 +36,8 @@ export const dailyRenewalAndSlaMonitor = onSchedule(
       .where('status', 'in', ['active', 'expiring_soon'])
       .get();
 
-    const batch = db.batch();
+    let batch = db.batch();
+    let pendingInBatch = 0;
     let flaggedCount = 0;
 
     for (const docSnap of policiesSnap.docs) {
@@ -44,14 +45,21 @@ export const dailyRenewalAndSlaMonitor = onSchedule(
       const daysLeft = daysBetween(String(p.expiryDate || ''), now);
       if (daysLeft < 0 && p.status !== 'expired') {
         batch.update(docSnap.ref, { status: 'expired', updatedAt: nowIso });
+        pendingInBatch += 1;
         flaggedCount += 1;
       } else if (daysLeft >= 0 && daysLeft <= 60 && p.status === 'active') {
         batch.update(docSnap.ref, { status: 'expiring_soon', updatedAt: nowIso });
+        pendingInBatch += 1;
         flaggedCount += 1;
+      }
+      if (pendingInBatch >= 400) {
+        await batch.commit();
+        batch = db.batch();
+        pendingInBatch = 0;
       }
     }
 
-    if (flaggedCount > 0) {
+    if (pendingInBatch > 0) {
       await batch.commit();
     }
 
@@ -64,6 +72,9 @@ export const dailyRenewalAndSlaMonitor = onSchedule(
 
     for (const swDoc of dueSwitches.docs) {
       const sw = swDoc.data();
+      if (!sw.reminderScheduledFor || typeof sw.reminderScheduledFor !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(sw.reminderScheduledFor)) {
+        continue;
+      }
       if (sw.reminderNotified === true) continue;
       if (sw.status === 'bound' || sw.status === 'lost') continue;
 
@@ -115,13 +126,13 @@ export const dailyRenewalAndSlaMonitor = onSchedule(
           to: AGENCY_BRAND.complaintsEmail,
           subject: `[SLA UPOZORENJE] ${urgentComplaints.length} prigovor(a) čl. 401. blizu zakonskog roka`,
           text: `Sljedeći prigovori su unutar 3 dana od zakonskog roka od 15 dana:\n\n${urgentComplaints.join('\n')}`,
-          html: `<p><strong>Hitno SLA upozorenje (čl. 401. Zakona o osiguranju):</strong></p><ul>${urgentComplaints.map((line) => `<li>${line}</li>`).join('')}</ul>`,
+          html: `<p><strong>Hitno SLA upozorenje (čl. 401. Zakona o osiguranju):</strong></p><ul>${urgentComplaints.map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ul>`,
         },
         RESEND_API_KEY.value()
       );
     }
 
-    console.info('[Vedro Daily Monitor Complete]', {
+    console.info(`[${AGENCY_BRAND.brandName} Daily Monitor Complete]`, {
       flaggedPolicies: flaggedCount,
       dueSwitches: dueSwitches.size,
       urgentComplaints: urgentComplaints.length,

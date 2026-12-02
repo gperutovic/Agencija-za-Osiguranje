@@ -285,7 +285,7 @@ export const QuoteCheckoutModal: React.FC<QuoteCheckoutModalProps> = ({
         <form id={formId} onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
           <Input
             label={t('Ime i prezime *', 'Full name *')}
-            placeholder="npr. Ana Horvat"
+            placeholder={t('npr. Ana Horvat', 'e.g. Ana Horvat')}
             error={errors.fullName?.message}
             {...register('fullName')}
           />
@@ -338,7 +338,7 @@ export const QuoteCheckoutModal: React.FC<QuoteCheckoutModalProps> = ({
                 {t('Potvrđujem da sam zaprimio/la i upoznao/la se s', 'I confirm that I have received and reviewed the')}{' '}
                 <button
                   type="button"
-                  onClick={() => void downloadIpidPdf(offer, productLabel)}
+                  onClick={() => void downloadIpidPdf(offer, productLabel, { productLine, language })}
                   className="text-accent font-semibold underline underline-offset-2"
                 >
                   {t(`IPID informativnim dokumentom (${offer.ipidCode})`, `IPID Information Document (${offer.ipidCode})`)}

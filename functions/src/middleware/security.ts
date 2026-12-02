@@ -90,6 +90,7 @@ export async function verifyAppCheckIfEnforced(req: Request): Promise<boolean> {
     await getAppCheck().verifyToken(token);
     return true;
   } catch {
-    return !enforce;
+    // Always reject explicitly supplied invalid/forged App Check tokens
+    return false;
   }
 }

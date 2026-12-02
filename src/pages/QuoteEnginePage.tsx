@@ -42,6 +42,7 @@ import {
   isDeductibleApplicable,
 } from '../utils/pricingEngine';
 import { BrandWordmark, ProductIllustration } from '../components/illustrations/EditorialIllustrations';
+import { LanguageSwitcher } from '../components/layout/LanguageSwitcher';
 import { CoverageDrawer } from '../components/quote/CoverageDrawer';
 import { QuoteCheckoutModal } from '../components/quote/QuoteCheckoutModal';
 import { Badge } from '../components/ui/Badge';
@@ -113,7 +114,7 @@ export const QuoteEnginePage: React.FC = () => {
   const { product: paramProduct } = useParams<{ product?: string }>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { language, setLanguage, copy, t } = useLanguage();
+  const { language, copy, t } = useLanguage();
 
   const initialDraft = useMemo(() => loadDraft(), []);
   const initialProduct = parseProductLine(paramProduct);
@@ -126,8 +127,13 @@ export const QuoteEnginePage: React.FC = () => {
         .filter((x): x is ProductLine => x !== null);
       if (parsed.length > 0) return Array.from(new Set(parsed));
     }
-    if (initialProduct) return [initialProduct];
-    return initialDraft.bundleProducts ?? [];
+    if (initialProduct) {
+      if (initialDraft.bundleProducts && initialDraft.bundleProducts.includes(initialProduct)) {
+        return initialDraft.bundleProducts;
+      }
+      return [initialProduct];
+    }
+    return [];
   }, [searchParams, initialProduct, initialDraft.bundleProducts]);
 
   const [selectedLine, setSelectedLine] = useState<ProductLine | null>(initialProduct);
@@ -329,7 +335,8 @@ export const QuoteEnginePage: React.FC = () => {
   const selectLineAndStart = (line: ProductLine) => {
     setSelectedLine(line);
     setCustomization(getDefaultCustomizationForLine(line));
-    setBundleProducts((prev) => (prev.includes(line) ? prev : [line, ...prev]));
+    // Start cleanly with the chosen single line; users explicitly opt into bundles via the bundle picker or homepage `?bundle=`
+    setBundleProducts([line]);
     setStepError('');
     setStepIndex(1);
     setShowResults(false);
@@ -431,13 +438,13 @@ export const QuoteEnginePage: React.FC = () => {
     }
 
     if (selectedLine === 'ljubimci' && stepIndex === 2) {
-      if (petData.petAgeYears < 0 || petData.petAgeYears > 18) {
+      if (!Number.isFinite(petData.petAgeYears) || petData.petAgeYears < 0 || petData.petAgeYears > 18) {
         return t('Starost ljubimca mora biti između 0 i 18 godina.', 'Pet age must be 0–18 years.');
       }
     }
 
     if (selectedLine === 'poslovno' && stepIndex === 2) {
-      if (businessData.employees < 1 || businessData.employees > 500) {
+      if (!Number.isFinite(businessData.employees) || businessData.employees < 1 || businessData.employees > 500) {
         return t('Broj zaposlenih mora biti između 1 i 500.', 'Employees must be between 1 and 500.');
       }
     }
@@ -509,22 +516,7 @@ export const QuoteEnginePage: React.FC = () => {
                   ? t('Odabir osiguranja', 'Select insurance')
                   : t(`Korak ${stepIndex} od ${totalSteps}`, `Step ${stepIndex} of ${totalSteps}`)}
             </span>
-            <div className="inline-flex rounded-md border border-hairline bg-canvas-warm p-0.5 text-[10px] font-semibold">
-              <button
-                type="button"
-                onClick={() => setLanguage('hr')}
-                className={`px-1.5 py-0.5 rounded ${language === 'hr' ? 'bg-ink text-white' : 'text-ink-muted'}`}
-              >
-                HR
-              </button>
-              <button
-                type="button"
-                onClick={() => setLanguage('en')}
-                className={`px-1.5 py-0.5 rounded ${language === 'en' ? 'bg-ink text-white' : 'text-ink-muted'}`}
-              >
-                EN
-              </button>
-            </div>
+            <LanguageSwitcher />
             <button
               type="button"
               onClick={() => navigate('/')}
@@ -803,8 +795,12 @@ export const QuoteEnginePage: React.FC = () => {
                     min={1980}
                     max={new Date().getFullYear() + 1}
                     tabular
-                    value={autoData.year}
-                    onChange={(e) => setAutoData({ ...autoData, year: Number(e.target.value) || 2020 })}
+                    value={Number.isNaN(autoData.year) ? '' : autoData.year}
+                    onChange={(e) => {
+                      setStepError('');
+                      const raw = e.target.value;
+                      setAutoData({ ...autoData, year: raw === '' ? Number.NaN : Number(raw) });
+                    }}
                   />
                   <div className="space-y-2">
                     <div className="flex justify-between text-xs font-semibold text-ink">
@@ -1301,10 +1297,15 @@ export const QuoteEnginePage: React.FC = () => {
                   min={1}
                   max={10}
                   tabular
-                  value={healthData.familyMembers}
-                  onChange={(e) =>
-                    setHealthData({ ...healthData, familyMembers: Math.max(1, Number(e.target.value) || 1) })
-                  }
+                  value={Number.isNaN(healthData.familyMembers) ? '' : healthData.familyMembers}
+                  onChange={(e) => {
+                    setStepError('');
+                    const raw = e.target.value;
+                    setHealthData({
+                      ...healthData,
+                      familyMembers: raw === '' ? Number.NaN : Number(raw),
+                    });
+                  }}
                 />
               </div>
             ) : null}
@@ -1394,8 +1395,12 @@ export const QuoteEnginePage: React.FC = () => {
                     min={18}
                     max={65}
                     tabular
-                    value={lifeData.age}
-                    onChange={(e) => setLifeData({ ...lifeData, age: Number(e.target.value) || 35 })}
+                    value={Number.isNaN(lifeData.age) ? '' : lifeData.age}
+                    onChange={(e) => {
+                      setStepError('');
+                      const raw = e.target.value;
+                      setLifeData({ ...lifeData, age: raw === '' ? Number.NaN : Number(raw) });
+                    }}
                   />
                   <Input
                     label={t('Trajanje ugovora (god.)', 'Policy term (years)')}
@@ -1403,8 +1408,12 @@ export const QuoteEnginePage: React.FC = () => {
                     min={5}
                     max={35}
                     tabular
-                    value={lifeData.termYears}
-                    onChange={(e) => setLifeData({ ...lifeData, termYears: Number(e.target.value) || 15 })}
+                    value={Number.isNaN(lifeData.termYears) ? '' : lifeData.termYears}
+                    onChange={(e) => {
+                      setStepError('');
+                      const raw = e.target.value;
+                      setLifeData({ ...lifeData, termYears: raw === '' ? Number.NaN : Number(raw) });
+                    }}
                   />
                 </div>
               </div>
@@ -1500,8 +1509,12 @@ export const QuoteEnginePage: React.FC = () => {
                     min={1}
                     max={180}
                     tabular
-                    value={travelData.days}
-                    onChange={(e) => setTravelData({ ...travelData, days: Math.max(1, Number(e.target.value) || 1) })}
+                    value={Number.isNaN(travelData.days) ? '' : travelData.days}
+                    onChange={(e) => {
+                      setStepError('');
+                      const raw = e.target.value;
+                      setTravelData({ ...travelData, days: raw === '' ? Number.NaN : Number(raw) });
+                    }}
                   />
                   <Input
                     label={t('Broj putnika', 'Number of travelers')}
@@ -1509,10 +1522,15 @@ export const QuoteEnginePage: React.FC = () => {
                     min={1}
                     max={20}
                     tabular
-                    value={travelData.travelers}
-                    onChange={(e) =>
-                      setTravelData({ ...travelData, travelers: Math.max(1, Number(e.target.value) || 1) })
-                    }
+                    value={Number.isNaN(travelData.travelers) ? '' : travelData.travelers}
+                    onChange={(e) => {
+                      setStepError('');
+                      const raw = e.target.value;
+                      setTravelData({
+                        ...travelData,
+                        travelers: raw === '' ? Number.NaN : Number(raw),
+                      });
+                    }}
                   />
                 </div>
               </div>
@@ -1595,8 +1613,12 @@ export const QuoteEnginePage: React.FC = () => {
                   min={0}
                   max={18}
                   tabular
-                  value={petData.petAgeYears}
-                  onChange={(e) => setPetData({ ...petData, petAgeYears: Math.max(0, Number(e.target.value) || 0) })}
+                  value={Number.isNaN(petData.petAgeYears) ? '' : petData.petAgeYears}
+                  onChange={(e) => {
+                    setStepError('');
+                    const raw = e.target.value;
+                    setPetData({ ...petData, petAgeYears: raw === '' ? Number.NaN : Number(raw) });
+                  }}
                 />
                 <div className="grid grid-cols-3 gap-2.5">
                   {(
@@ -1692,10 +1714,15 @@ export const QuoteEnginePage: React.FC = () => {
                   min={1}
                   max={500}
                   tabular
-                  value={businessData.employees}
-                  onChange={(e) =>
-                    setBusinessData({ ...businessData, employees: Math.max(1, Number(e.target.value) || 1) })
-                  }
+                  value={Number.isNaN(businessData.employees) ? '' : businessData.employees}
+                  onChange={(e) => {
+                    setStepError('');
+                    const raw = e.target.value;
+                    setBusinessData({
+                      ...businessData,
+                      employees: raw === '' ? Number.NaN : Number(raw),
+                    });
+                  }}
                 />
                 <div className="grid grid-cols-3 gap-2.5">
                   {(
@@ -1838,7 +1865,7 @@ export const QuoteEnginePage: React.FC = () => {
                   </div>
                   <div className="text-ink-secondary">
                     {t(
-                      `Uključuje ${activeProductLabel} + orientacijski za: ${bundleSummary.secondaryLines.map((l) => PRODUCT_MAP[l].nameHr).join(', ')}`,
+                      `Uključuje ${activeProductLabel} + orijentacijski za: ${bundleSummary.secondaryLines.map((l) => PRODUCT_MAP[l].nameHr).join(', ')}`,
                       `Includes ${activeProductLabel} + estimated for: ${bundleSummary.secondaryLines.map((l) => PRODUCT_MAP[l].nameEn).join(', ')}`
                     )}
                   </div>
@@ -2287,7 +2314,12 @@ export const QuoteEnginePage: React.FC = () => {
                         </button>
                         <button
                           type="button"
-                          onClick={() => void downloadIpidPdf(offer, activeProductLabel)}
+                          onClick={() =>
+                            void downloadIpidPdf(offer, activeProductLabel, {
+                              productLine: selectedLine,
+                              language,
+                            })
+                          }
                           className="inline-flex items-center justify-center gap-1 py-2 rounded-lg border border-hairline text-xs font-semibold text-ink hover:bg-canvas-warm transition-colors"
                         >
                           <Download className="w-3.5 h-3.5" strokeWidth={1.5} />

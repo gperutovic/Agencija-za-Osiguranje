@@ -26,6 +26,7 @@ import {
 } from '../types/domain';
 import {
   isValidCroatianPhone,
+  isValidEmail,
   isValidOIB,
   normalizeCroatianPhone,
 } from '../utils/croatianValidators';
@@ -133,9 +134,29 @@ export const ClaimsFnolPage: React.FC = () => {
 
   const handleFilesSelected = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
+    const allowedMimes = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
+    const remainingSlots = Math.max(0, 10 - attachments.length);
+    if (remainingSlots === 0) {
+      showToast(
+        t('Možete priložiti najviše 10 dokumenata po prijavi.', 'You can attach up to 10 files per claim.'),
+        'error'
+      );
+      return;
+    }
+
     const tempClaimId = `draft-${Date.now()}`;
     const uploaded: ClaimAttachment[] = [];
-    for (const file of Array.from(fileList)) {
+    for (const file of Array.from(fileList).slice(0, remainingSlots)) {
+      if (file.type && !allowedMimes.has(file.type)) {
+        showToast(
+          t(
+            `Format datoteke ${file.name} nije podržan (PDF, JPG, PNG, WEBP).`,
+            `Unsupported file format for ${file.name} (PDF, JPG, PNG, WEBP only).`
+          ),
+          'error'
+        );
+        continue;
+      }
       if (file.size > 10 * 1024 * 1024) {
         showToast(
           t(`Datoteka ${file.name} prelazi 10 MB.`, `File ${file.name} exceeds 10 MB.`),
@@ -212,7 +233,7 @@ export const ClaimsFnolPage: React.FC = () => {
       );
       return;
     }
-    if (!claimantEmail.includes('@')) {
+    if (!isValidEmail(claimantEmail)) {
       setStepError(t('Unesite ispravnu e-mail adresu.', 'Enter a valid e-mail address.'));
       return;
     }
@@ -452,7 +473,7 @@ export const ClaimsFnolPage: React.FC = () => {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <Input
                       label={t('Broj police *', 'Policy number *')}
-                      placeholder="npr. GEN-AO-2026-441082"
+                      placeholder={t('npr. GEN-AO-2026-441082', 'e.g. GEN-AO-2026-441082')}
                       value={policyNumber}
                       onChange={(e) => setPolicyNumber(e.target.value)}
                       tabular
@@ -575,7 +596,7 @@ export const ClaimsFnolPage: React.FC = () => {
                         />
                         <Input
                           label={t('Broj zapisnika (opcionalno)', 'Police report number (optional)')}
-                          placeholder="npr. 511-19-2026-104"
+                          placeholder={t('npr. 511-19-2026-104', 'e.g. 511-19-2026-104')}
                           value={policeReportNumber}
                           onChange={(e) => setPoliceReportNumber(e.target.value)}
                           tabular

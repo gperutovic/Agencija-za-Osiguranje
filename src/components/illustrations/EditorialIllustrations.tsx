@@ -1,5 +1,6 @@
 import React from 'react';
 import { BRAND_CONFIG } from '../../config/brand';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { ProductLine } from '../../types/domain';
 
 interface SvgProps {
@@ -251,45 +252,49 @@ export const ProductIllustration: React.FC<{ productLine: ProductLine; className
   }
 };
 
-export const InstantPhoneIllustration: React.FC<SvgProps> = ({ className = 'w-full max-w-md mx-auto' }) => (
-  <svg viewBox="0 0 380 230" fill="none" className={className} aria-hidden="true">
-    {/* Phone Frame 1: 90s Quote */}
-    <rect x="36" y="18" width="132" height="194" rx="18" fill="#FFFFFF" stroke="#111827" strokeWidth="1.6" />
-    <line x1="84" y1="32" x2="120" y2="32" stroke="#D1D5DB" strokeWidth="2.5" strokeLinecap="round" />
-    <rect x="52" y="52" width="84" height="22" rx="8" fill="#F7F7F5" stroke="#E5E7EB" strokeWidth="1.2" />
-    <line x1="62" y1="63" x2="118" y2="63" stroke="#9CA3AF" strokeWidth="2" strokeLinecap="round" />
-    <rect x="66" y="84" width="86" height="26" rx="10" fill="var(--color-accent)" />
-    <text x="109" y="101" textAnchor="middle" fill="#FFFFFF" fontSize="11" fontWeight="700" fontFamily="Plus Jakarta Sans, sans-serif">
-      Gotovo. 90s
-    </text>
-    <rect x="52" y="122" width="100" height="66" rx="10" fill="#F7F7F5" stroke="#E5E7EB" strokeWidth="1.2" />
-    <text x="64" y="144" fill="#6B7280" fontSize="9.5" fontFamily="Plus Jakarta Sans, sans-serif">
-      Generali • Optimal
-    </text>
-    <text x="64" y="168" fill="#111827" fontSize="16" fontWeight="700" fontFamily="Plus Jakarta Sans, sans-serif">
-      39,40 € / mj.
-    </text>
+export const InstantPhoneIllustration: React.FC<SvgProps> = ({ className = 'w-full max-w-md mx-auto' }) => {
+  const { language } = useLanguage();
+  const isEn = language === 'en';
+  return (
+    <svg viewBox="0 0 380 230" fill="none" className={className} aria-hidden="true">
+      {/* Phone Frame 1: 90s Quote */}
+      <rect x="36" y="18" width="132" height="194" rx="18" fill="#FFFFFF" stroke="#111827" strokeWidth="1.6" />
+      <line x1="84" y1="32" x2="120" y2="32" stroke="#D1D5DB" strokeWidth="2.5" strokeLinecap="round" />
+      <rect x="52" y="52" width="84" height="22" rx="8" fill="#F7F7F5" stroke="#E5E7EB" strokeWidth="1.2" />
+      <line x1="62" y1="63" x2="118" y2="63" stroke="#9CA3AF" strokeWidth="2" strokeLinecap="round" />
+      <rect x="66" y="84" width="86" height="26" rx="10" fill="var(--color-accent)" />
+      <text x="109" y="101" textAnchor="middle" fill="#FFFFFF" fontSize="11" fontWeight="700" fontFamily="Plus Jakarta Sans, sans-serif">
+        {isEn ? 'Done. 90s' : 'Gotovo. 90s'}
+      </text>
+      <rect x="52" y="122" width="100" height="66" rx="10" fill="#F7F7F5" stroke="#E5E7EB" strokeWidth="1.2" />
+      <text x="64" y="144" fill="#6B7280" fontSize="9.5" fontFamily="Plus Jakarta Sans, sans-serif">
+        Generali • Optimal
+      </text>
+      <text x="64" y="168" fill="#111827" fontSize="16" fontWeight="700" fontFamily="Plus Jakarta Sans, sans-serif">
+        {isEn ? '€39.40 / mo.' : '39,40 € / mj.'}
+      </text>
 
-    {/* Phone Frame 2: Claims Status */}
-    <rect x="212" y="28" width="132" height="184" rx="18" fill="#FFFFFF" stroke="#111827" strokeWidth="1.6" />
-    <line x1="260" y1="42" x2="296" y2="42" stroke="#D1D5DB" strokeWidth="2.5" strokeLinecap="round" />
-    <circle cx="278" cy="92" r="24" fill="#ECFDF5" stroke="#059669" strokeWidth="1.5" />
-    <path d="M268 92l7 7 13-14" stroke="#059669" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-    <text x="278" y="138" textAnchor="middle" fill="#111827" fontSize="12" fontWeight="700" fontFamily="Plus Jakarta Sans, sans-serif">
-      Šteta u obradi
-    </text>
-    <text x="278" y="156" textAnchor="middle" fill="#6B7280" fontSize="10" fontFamily="Plus Jakarta Sans, sans-serif">
-      STETA-2026-1042
-    </text>
-    <rect x="234" y="172" width="88" height="22" rx="11" fill="#F7F7F5" stroke="#E5E7EB" strokeWidth="1.2" />
-    <text x="278" y="186" textAnchor="middle" fill="#111827" fontSize="9.5" fontWeight="600" fontFamily="Plus Jakarta Sans, sans-serif">
-      Zastupnik dodijeljen
-    </text>
+      {/* Phone Frame 2: Claims Status */}
+      <rect x="212" y="28" width="132" height="184" rx="18" fill="#FFFFFF" stroke="#111827" strokeWidth="1.6" />
+      <line x1="260" y1="42" x2="296" y2="42" stroke="#D1D5DB" strokeWidth="2.5" strokeLinecap="round" />
+      <circle cx="278" cy="92" r="24" fill="#ECFDF5" stroke="#059669" strokeWidth="1.5" />
+      <path d="M268 92l7 7 13-14" stroke="#059669" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+      <text x="278" y="138" textAnchor="middle" fill="#111827" fontSize="12" fontWeight="700" fontFamily="Plus Jakarta Sans, sans-serif">
+        {isEn ? 'Claim in review' : 'Šteta u obradi'}
+      </text>
+      <text x="278" y="156" textAnchor="middle" fill="#6B7280" fontSize="10" fontFamily="Plus Jakarta Sans, sans-serif">
+        STETA-2026-1042
+      </text>
+      <rect x="234" y="172" width="88" height="22" rx="11" fill="#F7F7F5" stroke="#E5E7EB" strokeWidth="1.2" />
+      <text x="278" y="186" textAnchor="middle" fill="#111827" fontSize="9.5" fontWeight="600" fontFamily="Plus Jakarta Sans, sans-serif">
+        {isEn ? 'Advisor assigned' : 'Zastupnik dodijeljen'}
+      </text>
 
-    {/* Connecting hairline */}
-    <path d="M168 115h44" stroke="#D1D5DB" strokeWidth="1.5" strokeDasharray="4 4" />
-  </svg>
-);
+      {/* Connecting hairline */}
+      <path d="M168 115h44" stroke="#D1D5DB" strokeWidth="1.5" strokeDasharray="4 4" />
+    </svg>
+  );
+};
 
 export const SwitchDocumentIllustration: React.FC<SvgProps> = ({ className = 'w-44 h-44' }) => (
   <svg viewBox="0 0 180 180" fill="none" className={className} aria-hidden="true">

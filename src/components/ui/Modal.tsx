@@ -2,6 +2,7 @@ import React, { useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { useFocusTrap } from '../../hooks/useFocusTrap';
+import { useLanguage } from '../../i18n/LanguageContext';
 
 interface ModalProps {
   isOpen: boolean;
@@ -24,6 +25,7 @@ export const Modal: React.FC<ModalProps> = ({
 }) => {
   const panelRef = useRef<HTMLDivElement>(null);
   const headingId = useId();
+  const { t } = useLanguage();
   useFocusTrap(isOpen, panelRef, onClose);
 
   if (!isOpen || typeof document === 'undefined') return null;
@@ -54,7 +56,7 @@ export const Modal: React.FC<ModalProps> = ({
             type="button"
             onClick={onClose}
             className="p-2 -mr-2 rounded-lg text-ink-muted hover:text-ink hover:bg-canvas-warm transition-colors shrink-0"
-            aria-label="Zatvori"
+            aria-label={t('Zatvori', 'Close')}
           >
             <X className="w-5 h-5" strokeWidth={1.5} />
           </button>

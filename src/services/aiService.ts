@@ -8,6 +8,7 @@ import {
 } from '../types/domain';
 import { addDaysIso } from '../utils/formatters';
 import { buildCompetingOffersFromExtracted } from '../utils/pricingEngine';
+import { agencyRepository } from './agencyRepository';
 import { firebaseAuth, getOptionalAppCheckToken } from './firebase';
 
 const API_BASE = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || '').replace(/\/$/, '');
@@ -242,47 +243,86 @@ export async function analyzeUploadedPolicyFile(
   language: Language = 'hr'
 ): Promise<PolicyParseResult> {
   try {
-    const base64Data = await fileToBase64(file);
     const headers = await buildApiHeaders();
+    const draftAnalysisId = `sw-${Date.now()}`;
+    let storagePath: string | undefined;
+    let storageUrl: string | undefined;
+    let uploadToken: string | undefined;
+
+    // Upload larger files (>1.5 MB) or signed-in files privately to Cloud Storage first
+    // so 2-10 MB PDFs never exceed Firebase Hosting's 10 MB HTTP body limit when base64-encoded.
+    if (file.size > 1_500_000 || firebaseAuth.currentUser) {
+      const uploaded = await agencyRepository.uploadSwitchPolicyFile(draftAnalysisId, file);
+      if (uploaded) {
+        storagePath = uploaded.storagePath;
+        storageUrl = uploaded.storageUrl;
+        uploadToken = uploaded.uploadToken;
+      }
+    }
+
+    // If Storage is not yet provisioned and file would exceed ~7 MB inline JSON limit, fall back honestly
+    if (!storagePath && file.size > 7 * 1024 * 1024) {
+      return buildLocalFallbackPolicyParse(
+        file,
+        language,
+        language === 'en'
+          ? 'Large file (>7 MB) requires Cloud Storage to be enabled — switched to manual verification.'
+          : 'Veća datoteka (>7 MB) zahtijeva aktiviranu Cloud Storage pohranu — omogućena je ručna provjera.'
+      );
+    }
+
+    const bodyPayload: Record<string, unknown> = {
+      fileName: file.name,
+      mimeType: file.type || 'application/pdf',
+      language,
+    };
+    if (storagePath) {
+      bodyPayload.storagePath = storagePath;
+      if (uploadToken) bodyPayload.uploadToken = uploadToken;
+    } else {
+      bodyPayload.base64Data = await fileToBase64(file);
+    }
 
     const res = await fetch(`${API_BASE}/api/ai/parse-policy`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({
-        fileName: file.name,
-        mimeType: file.type || 'application/pdf',
-        base64Data,
-        language,
-      }),
+      body: JSON.stringify(bodyPayload),
     });
 
     if (!res.ok) {
-      return buildLocalFallbackPolicyParse(
+      const fb = buildLocalFallbackPolicyParse(
         file,
         language,
         language === 'en'
           ? 'OCR server returned an error — switched to manual verification.'
           : 'OCR servis je vratio pogrešku — omogućena je ručna provjera.'
       );
+      return { ...fb, storagePath, storageUrl };
     }
 
     const contentType = res.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
-      return buildLocalFallbackPolicyParse(
+      const fb = buildLocalFallbackPolicyParse(
         file,
         language,
         language === 'en'
           ? 'OCR API endpoint is not deployed yet — manual verification enabled.'
           : 'AI OCR backend trenutno nije aktivan — omogućena je ručna provjera.'
       );
+      return { ...fb, storagePath, storageUrl };
     }
 
     const data = (await res.json()) as PolicyParseResult;
     if (!data.extracted) {
-      return buildLocalFallbackPolicyParse(file, language, 'Invalid OCR payload');
+      const fb = buildLocalFallbackPolicyParse(file, language, 'Invalid OCR payload');
+      return { ...fb, storagePath, storageUrl };
     }
 
-    return data;
+    return {
+      ...data,
+      storagePath: data.storagePath || storagePath,
+      storageUrl: data.storageUrl || storageUrl,
+    };
   } catch {
     return buildLocalFallbackPolicyParse(
       file,

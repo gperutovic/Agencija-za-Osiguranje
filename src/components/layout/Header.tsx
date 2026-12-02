@@ -10,38 +10,7 @@ import { PRODUCT_CATALOG } from '../../i18n/translations';
 import { formatEurWhole } from '../../utils/formatters';
 import { BrandWordmark, ProductIllustration } from '../illustrations/EditorialIllustrations';
 import { Button } from '../ui/Button';
-
-const LanguageSwitcher: React.FC = () => {
-  const { language, setLanguage } = useLanguage();
-  return (
-    <div
-      role="group"
-      aria-label={language === 'hr' ? 'Odabir jezika' : 'Language selector'}
-      className="inline-flex items-center rounded-lg border border-hairline bg-canvas-warm p-0.5 text-[11px] font-semibold"
-    >
-      <button
-        type="button"
-        onClick={() => setLanguage('hr')}
-        aria-pressed={language === 'hr'}
-        className={`px-2 py-1 rounded-md transition-colors ${
-          language === 'hr' ? 'bg-ink text-white shadow-subtle' : 'text-ink-muted hover:text-ink'
-        }`}
-      >
-        HR
-      </button>
-      <button
-        type="button"
-        onClick={() => setLanguage('en')}
-        aria-pressed={language === 'en'}
-        className={`px-2 py-1 rounded-md transition-colors ${
-          language === 'en' ? 'bg-ink text-white shadow-subtle' : 'text-ink-muted hover:text-ink'
-        }`}
-      >
-        EN
-      </button>
-    </div>
-  );
-};
+import { LanguageSwitcher } from './LanguageSwitcher';
 
 export const Header: React.FC = () => {
   const { language, copy } = useLanguage();
@@ -273,11 +242,16 @@ export const Header: React.FC = () => {
               <div
                 ref={mobileDrawerRef}
                 tabIndex={-1}
-                className="w-[86vw] max-w-sm h-full bg-canvas border-l border-hairline shadow-elevated flex flex-col animate-step focus:outline-none"
+                className="w-full sm:w-[86vw] sm:max-w-sm h-full bg-canvas sm:border-l border-hairline shadow-elevated flex flex-col focus:outline-none"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="h-16 px-5 border-b border-hairline flex items-center justify-between shrink-0 bg-canvas">
-                  <BrandWordmark />
+                  <span className="sm:hidden">
+                    <BrandWordmark />
+                  </span>
+                  <span className="hidden sm:inline text-xs font-semibold uppercase tracking-widest text-ink-muted">
+                    {language === 'hr' ? 'Izbornik' : 'Menu'}
+                  </span>
                   <div className="flex items-center gap-2">
                     <LanguageSwitcher />
                     <button

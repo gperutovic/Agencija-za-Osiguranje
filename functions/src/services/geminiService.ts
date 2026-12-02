@@ -190,7 +190,11 @@ export async function runGeminiAdvisor(
         productLine,
         priceHint: card?.priceHint?.slice(0, 60) || fallback.suggestedCard.priceHint,
         bullets: Array.isArray(card?.bullets)
-          ? card.bullets.filter((b): b is string => typeof b === 'string').slice(0, 4)
+          ? card.bullets
+              .filter((b): b is string => typeof b === 'string')
+              .map((b) => b.trim().slice(0, 280))
+              .filter(Boolean)
+              .slice(0, 4)
           : fallback.suggestedCard.bullets,
       },
       source: 'gemini',

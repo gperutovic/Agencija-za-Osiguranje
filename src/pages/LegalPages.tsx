@@ -8,7 +8,7 @@ import { BRAND_CONFIG } from '../config/brand';
 import { useLanguage } from '../i18n/LanguageContext';
 import { agencyRepository } from '../services/agencyRepository';
 import { ComplaintRecord, Language } from '../types/domain';
-import { isValidCroatianPhone, isValidOIB } from '../utils/croatianValidators';
+import { isValidCroatianPhone, isValidOIB, normalizeCroatianPhone } from '../utils/croatianValidators';
 import { formatDateHr } from '../utils/formatters';
 import { COOKIE_CONSENT_KEY } from '../components/layout/CookieBanner';
 import { Button } from '../components/ui/Button';
@@ -58,11 +58,11 @@ export const LegalDisclosuresPage: React.FC = () => {
             </div>
             <div>
               <strong className="text-ink">{t('Sudski registar:', 'Court Registry:')}</strong>{' '}
-              {BRAND_CONFIG.courtRegistry}
+              {language === 'en' ? BRAND_CONFIG.courtRegistryEn : BRAND_CONFIG.courtRegistry}
             </div>
             <div>
               <strong className="text-ink">{t('Temeljni kapital:', 'Share Capital:')}</strong>{' '}
-              {BRAND_CONFIG.shareCapital}
+              {language === 'en' ? BRAND_CONFIG.shareCapitalEn : BRAND_CONFIG.shareCapital}
             </div>
             <div className="sm:col-span-2">
               <strong className="text-ink">{t('HANFA upisnik:', 'HANFA Registry:')}</strong>{' '}
@@ -299,7 +299,7 @@ export const ComplaintsPage: React.FC = () => {
         fullName: values.fullName,
         oib: values.oib,
         email: values.email,
-        phone: values.phone,
+        phone: normalizeCroatianPhone(values.phone),
         address: values.address,
         policyNumber: values.policyNumber || undefined,
         subject: values.subject,

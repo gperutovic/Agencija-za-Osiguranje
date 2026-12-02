@@ -92,7 +92,7 @@ export function computeCompetingOffersForSwitch(
       const cityFactor = CITY_RISK[prefix] ?? 1.03;
       const bonus = Math.min(50, Math.max(0, extracted.bonusPercent ?? 50));
       const bonusFactor = 1 - bonus / 100;
-      const kw = extracted.currentAnnualPremium > 500 ? 105 : 80;
+      const kw = extracted.currentAnnualPremium > 480 ? 105 : 75;
       const aoAnnual = (185 + Math.max(0, kw - 45) * 2.15) * cityFactor * (0.55 + bonusFactor * 0.7);
       const hasFullKasko = extracted.currentAnnualPremium >= 420;
       const hasMiniKasko = !hasFullKasko && extracted.currentAnnualPremium >= 280;

@@ -193,3 +193,15 @@ export function isValidCroatianIban(raw: string): boolean {
   }
   return remainder === 1;
 }
+
+/**
+ * Validates e-mail format matching Firestore Security Rules `isValidEmail`.
+ */
+export function isValidEmail(raw: string): boolean {
+  const cleaned = raw.trim();
+  return (
+    cleaned.length >= 5 &&
+    cleaned.length <= 254 &&
+    /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(cleaned)
+  );
+}

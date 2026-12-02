@@ -32,7 +32,7 @@ export const CoverageDrawer: React.FC<CoverageDrawerProps> = ({
   const handleDownload = async () => {
     setDownloading(true);
     try {
-      await downloadIpidPdf(offer, productLabel);
+      await downloadIpidPdf(offer, productLabel, { productLine, language });
     } finally {
       setDownloading(false);
     }

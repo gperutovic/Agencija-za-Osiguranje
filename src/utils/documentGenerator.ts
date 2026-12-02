@@ -1,6 +1,6 @@
 import type { PDFDocument as PDFDocumentType, PDFFont, PDFPage, RGB } from 'pdf-lib';
 import { BRAND_CONFIG } from '../config/brand';
-import { CarrierOffer, PolicyRecord, QuoteSubmission } from '../types/domain';
+import { CarrierOffer, Language, PolicyRecord, ProductLine, QuoteSubmission } from '../types/domain';
 import { formatDateHr, formatEur } from './formatters';
 
 const A4_WIDTH = 595.28;
@@ -497,25 +497,45 @@ function triggerPdfDownload(bytes: Uint8Array, filename: string): void {
  */
 export async function buildIpidPdfBytes(
   offer: CarrierOffer,
-  productLabel: string
+  productLabel: string,
+  options?: { productLine?: ProductLine; language?: Language }
 ): Promise<Uint8Array> {
+  const isEn = options?.language === 'en';
+  const isTravel =
+    options?.productLine === 'putno' || offer.ipidCode.toUpperCase().includes('-PUTNO-');
   const ctx = await createVectorContext(`IPID — ${productLabel}`, offer.ipidCode);
 
   drawDocumentTitle(
     ctx,
     `IPID — ${productLabel}`,
-    `Informativni dokument o proizvodu osiguranja (${offer.ipidCode}) • Osiguratelj: ${offer.carrierName} (${offer.tierLabel})`
+    isEn
+      ? `Insurance Product Information Document (${offer.ipidCode}) • Carrier: ${offer.carrierName} (${offer.tierLabel})`
+      : `Informativni dokument o proizvodu osiguranja (${offer.ipidCode}) • Osiguratelj: ${offer.carrierName} (${offer.tierLabel})`
   );
 
   drawKeyValueGrid(ctx, [
-    { label: 'Osiguratelj i bonitet', value: `${offer.carrierName} (${offer.rating})` },
-    { label: 'Paket i IPID oznaka', value: `${offer.tierLabel} • ${offer.ipidCode}` },
     {
-      label: 'Informativna godišnja premija',
-      value: `${formatEur(offer.annualPrice)} (${formatEur(offer.monthlyPrice)} / mj.)`,
+      label: isEn ? 'Insurer & financial rating' : 'Osiguratelj i bonitet',
+      value: `${offer.carrierName} (${offer.rating})`,
     },
     {
-      label: 'Franšiza i gornji limit pokrića',
+      label: isEn ? 'Plan & IPID reference' : 'Paket i IPID oznaka',
+      value: `${offer.tierLabel} • ${offer.ipidCode}`,
+    },
+    {
+      label: isTravel
+        ? isEn
+          ? 'Indicative single-trip premium'
+          : 'Informativna premija putovanja'
+        : isEn
+          ? 'Indicative annual premium'
+          : 'Informativna godišnja premija',
+      value: isTravel
+        ? `${formatEur(offer.annualPrice)} (${isEn ? 'single trip' : 'jednokratno'})`
+        : `${formatEur(offer.annualPrice)} (${formatEur(offer.monthlyPrice)} ${isEn ? '/ mo.' : '/ mj.'})`,
+    },
+    {
+      label: isEn ? 'Deductible & coverage limit' : 'Franšiza i gornji limit pokrića',
       value: `${formatEur(offer.deductible)}  |  Limit: ${formatEur(offer.coverageLimit)}`,
     },
   ]);
@@ -707,8 +727,20 @@ export async function buildQuoteSummaryPdfBytes(quote: QuoteSubmission): Promise
   drawBulletLines(ctx, quote.selectedOffer.coveredItems, { prefix: '✓', prefixColor: ctx.colors.SUCCESS });
   drawBulletLines(ctx, quote.selectedOffer.excludedItems, { prefix: '×', prefixColor: ctx.colors.DANGER });
 
-  // Croatian HUB-3A Payment Reference Block + Verification Matrix
-  const hubHeight = 114;
+  // Croatian HUB-3A Payment Reference Block + Verification Matrix (wrapped safely clear of QR)
+  const numericRef = quote.referenceNumber.replace(/[^0-9]/g, '') || '20260001';
+  const hubRawLines = [
+    `Primatelj: ${quote.selectedOffer.carrierName} (${BRAND_CONFIG.brandName})`,
+    `IBAN primatelja: ${BRAND_CONFIG.paymentIban}  |  Valuta: EUR  |  Iznos: ${formatEur(quote.selectedOffer.annualPrice)}`,
+    `Model: HR00  |  Poziv na broj primatelja: ${numericRef}`,
+    `Platitelj: ${quote.customer.fullName}, OIB: ${quote.customer.oib}`,
+    `Opis plaćanja: Premija po ponudi ${quote.referenceNumber} (${quote.productLine.toUpperCase()})`,
+  ];
+  const hubTextMaxW = CONTENT_WIDTH - 104;
+  const hubWrappedLines = hubRawLines.flatMap((l) =>
+    wrapTextToWidth(l, ctx.fontRegular, 8.3, hubTextMaxW)
+  );
+  const hubHeight = Math.max(114, hubWrappedLines.length * 13.2 + 40);
   ensureSpace(ctx, hubHeight + 16);
   const hubTop = ctx.y;
   ctx.page.drawRectangle({
@@ -721,7 +753,6 @@ export async function buildQuoteSummaryPdfBytes(quote: QuoteSubmission): Promise
     borderWidth: 0.75,
   });
 
-  const numericRef = quote.referenceNumber.replace(/[^0-9]/g, '') || '20260001';
   ctx.page.drawText('HUB-3A REFERENCA ZA PLAĆANJE (informativni predložak nakon potvrde police)', {
     x: MARGIN_X + 12,
     y: hubTop - 18,
@@ -730,23 +761,16 @@ export async function buildQuoteSummaryPdfBytes(quote: QuoteSubmission): Promise
     color: ctx.colors.INK,
   });
 
-  const hubLines = [
-    `Primatelj: ${quote.selectedOffer.carrierName} (putem ${BRAND_CONFIG.legalName})`,
-    `IBAN primatelja: ${BRAND_CONFIG.paymentIban}   |   Valuta: EUR   |   Iznos: ${formatEur(quote.selectedOffer.annualPrice)}`,
-    `Model: HR00   |   Poziv na broj primatelja: ${numericRef}`,
-    `Platitelj: ${quote.customer.fullName}, OIB: ${quote.customer.oib}`,
-    `Opis plaćanja: Premija osiguranja po ponudi ${quote.referenceNumber} (${quote.productLine.toUpperCase()})`,
-  ];
-  let hy = hubTop - 36;
-  for (const line of hubLines) {
+  let hy = hubTop - 35;
+  for (const line of hubWrappedLines) {
     ctx.page.drawText(line, {
       x: MARGIN_X + 12,
       y: hy,
-      size: 8.4,
+      size: 8.3,
       font: ctx.fontRegular,
       color: ctx.colors.INK_SECONDARY,
     });
-    hy -= 14;
+    hy -= 13.2;
   }
 
   drawVerificationMatrix(
@@ -882,7 +906,13 @@ export async function buildPolicyDocumentPdfBytes(
     { label: 'Osiguratelj', value: policy.carrierName },
     { label: 'Početak osiguranja', value: formatDateHr(policy.startDate) },
     { label: 'Istek osiguranja (Skadenca)', value: formatDateHr(policy.expiryDate) },
-    { label: 'Godišnja premija', value: `${formatEur(policy.annualPremium)} (${formatEur(policy.monthlyPremium)}/mj.)` },
+    {
+      label: policy.productLine === 'putno' ? 'Ukupna premija putovanja' : 'Godišnja premija',
+      value:
+        policy.productLine === 'putno'
+          ? `${formatEur(policy.annualPremium)} (jednokratno)`
+          : `${formatEur(policy.annualPremium)} (${formatEur(policy.monthlyPremium)}/mj.)`,
+    },
     { label: 'Franšiza / Osigurana svota', value: `${formatEur(policy.deductible)}  |  ${formatEur(policy.coverageLimit)}` },
   ]);
 
@@ -949,8 +979,12 @@ export async function buildPolicyDocumentPdfBytes(
   return ctx.doc.save();
 }
 
-export async function downloadIpidPdf(offer: CarrierOffer, productLabel: string): Promise<void> {
-  const bytes = await buildIpidPdfBytes(offer, productLabel);
+export async function downloadIpidPdf(
+  offer: CarrierOffer,
+  productLabel: string,
+  options?: { productLine?: ProductLine; language?: Language }
+): Promise<void> {
+  const bytes = await buildIpidPdfBytes(offer, productLabel, options);
   triggerPdfDownload(bytes, `${offer.ipidCode}.pdf`);
 }
 

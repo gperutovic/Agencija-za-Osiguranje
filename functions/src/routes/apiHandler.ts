@@ -4,6 +4,7 @@ import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import { z } from 'zod';
+import { AGENCY_BRAND } from '../config.js';
 import {
   applyCors,
   checkRateLimit,
@@ -11,6 +12,7 @@ import {
   verifyAppCheckIfEnforced,
   verifyOptionalAuth,
 } from '../middleware/security.js';
+import { buildClientWalletInviteEmail, sendTransactionalEmail } from '../services/emailService.js';
 import {
   runGeminiAdvisor,
   runGeminiPolicyOcr,
@@ -30,13 +32,28 @@ export interface ClaimLookupRecord {
   updatedAt: string;
 }
 
+export interface DownloadedStorageFile {
+  base64: string;
+  mimeType: string;
+  ownerUid?: string;
+  uploadToken?: string;
+}
+
+export interface SignedUploadResponse {
+  storagePath: string;
+  uploadUrl: string;
+  requiredHeaders?: Record<string, string>;
+  uploadToken?: string;
+}
+
 export interface ApiDependencies {
   getGeminiKey: () => string | undefined;
+  getResendKey?: () => string | undefined;
   fetchImpl?: typeof fetch;
   verifyAuth?: (req: Request) => Promise<{ uid: string; role?: string; email?: string } | null>;
   verifyAppCheck?: (req: Request) => Promise<boolean>;
   findClaimByReference?: (referenceNumber: string) => Promise<ClaimLookupRecord | null>;
-  downloadStorageFile?: (storagePath: string) => Promise<{ base64: string; mimeType: string } | null>;
+  downloadStorageFile?: (storagePath: string) => Promise<DownloadedStorageFile | null>;
   savePrivateSwitchFile?: (params: {
     analysisId: string;
     fileName: string;
@@ -50,7 +67,7 @@ export interface ApiDependencies {
     fileName: string;
     mimeType: string;
     ownerUid?: string;
-  }) => Promise<{ storagePath: string; uploadUrl: string } | null>;
+  }) => Promise<SignedUploadResponse | null>;
   resolveOrInviteClientUser?: (params: {
     email: string;
     fullName: string;
@@ -88,6 +105,7 @@ const parsePolicyBodySchema = z.object({
   }),
   base64Data: z.string().max(14_000_000).optional(),
   storagePath: z.string().max(512).optional(),
+  uploadToken: z.string().max(128).optional(),
   language: z.enum(['hr', 'en']).optional().default('hr'),
 });
 
@@ -112,7 +130,10 @@ const issuePolicyUserSchema = z.object({
 });
 
 function sanitizeFileName(raw: string): string {
-  return raw.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
+  return raw
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .replace(/\.{2,}/g, '.')
+    .slice(0, 120);
 }
 
 function maskPolicyNumber(policyNumber: string): string {
@@ -147,7 +168,7 @@ async function defaultFindClaimByReference(
 
 async function defaultDownloadStorageFile(
   storagePath: string
-): Promise<{ base64: string; mimeType: string } | null> {
+): Promise<DownloadedStorageFile | null> {
   if (storagePath.includes('..') || !/^(switch-policies|users\/[^/]+\/switch)\//.test(storagePath)) {
     return null;
   }
@@ -156,10 +177,16 @@ async function defaultDownloadStorageFile(
   const [exists] = await file.exists();
   if (!exists) return null;
   const [metadata] = await file.getMetadata();
+  const customMeta = (metadata.metadata ?? {}) as Record<string, unknown>;
   const [buffer] = await file.download();
   return {
     base64: buffer.toString('base64'),
     mimeType: String(metadata.contentType || 'application/pdf'),
+    ownerUid: typeof customMeta.ownerUid === 'string' && customMeta.ownerUid ? customMeta.ownerUid : undefined,
+    uploadToken:
+      typeof customMeta.uploadToken === 'string' && customMeta.uploadToken
+        ? customMeta.uploadToken
+        : undefined,
   };
 }
 
@@ -176,14 +203,12 @@ async function defaultSavePrivateSwitchFile(params: {
     const storagePath = `switch-policies/${params.analysisId}/${Date.now()}-${safeName}`;
     const buffer = Buffer.from(params.base64Data, 'base64');
     if (buffer.byteLength > 10 * 1024 * 1024) return null;
-    const downloadToken = randomUUID();
     const file = bucket.file(storagePath);
     await file.save(buffer, {
       contentType: params.mimeType,
       metadata: {
         metadata: {
           ownerUid: params.ownerUid || '',
-          firebaseStorageDownloadTokens: downloadToken,
         },
       },
     });
@@ -200,34 +225,42 @@ async function defaultCreateSignedUploadUrl(params: {
   fileName: string;
   mimeType: string;
   ownerUid?: string;
-}): Promise<{ storagePath: string; uploadUrl: string } | null> {
+}): Promise<SignedUploadResponse | null> {
   try {
     const bucket = getStorage().bucket();
     const safeName = sanitizeFileName(params.fileName);
     const storagePath = `${params.folder}/${params.entityId}/${Date.now()}-${safeName}`;
     const file = bucket.file(storagePath);
+    const uploadToken = randomUUID();
+    const requiredHeaders: Record<string, string> = {
+      'x-goog-meta-uploadToken': uploadToken,
+    };
+    if (params.ownerUid) {
+      requiredHeaders['x-goog-meta-ownerUid'] = params.ownerUid;
+    }
     const [uploadUrl] = await file.getSignedUrl({
       version: 'v4',
       action: 'write',
       expires: Date.now() + 10 * 60 * 1000,
       contentType: params.mimeType,
-      extensionHeaders: params.ownerUid
-        ? { 'x-goog-meta-ownerUid': params.ownerUid }
-        : undefined,
+      extensionHeaders: requiredHeaders,
     });
-    return { storagePath, uploadUrl };
+    return { storagePath, uploadUrl, requiredHeaders, uploadToken };
   } catch (err) {
     console.warn('[Signed Upload URL Error]', err);
     return null;
   }
 }
 
-async function defaultResolveOrInviteClientUser(params: {
-  email: string;
-  fullName: string;
-  oib: string;
-  phone?: string;
-}): Promise<{ uid: string; invitedNewAccount: boolean }> {
+async function defaultResolveOrInviteClientUser(
+  params: {
+    email: string;
+    fullName: string;
+    oib: string;
+    phone?: string;
+  },
+  resendApiKey?: string
+): Promise<{ uid: string; invitedNewAccount: boolean }> {
   const auth = getAuth();
   const db = getFirestore();
   const normalizedEmail = params.email.trim().toLowerCase();
@@ -254,6 +287,23 @@ async function defaultResolveOrInviteClientUser(params: {
       createdAt: now,
       updatedAt: now,
     });
+
+    let setupLink: string | undefined;
+    try {
+      setupLink = await auth.generatePasswordResetLink(normalizedEmail);
+    } catch {
+      setupLink = undefined;
+    }
+
+    await sendTransactionalEmail(
+      buildClientWalletInviteEmail({
+        to: normalizedEmail,
+        fullName: params.fullName,
+        setupLink,
+      }),
+      resendApiKey
+    );
+
     return { uid: created.uid, invitedNewAccount: true };
   }
 }
@@ -275,7 +325,9 @@ export function createApiHandler(deps: ApiDependencies) {
   const downloadStorageImpl = deps.downloadStorageFile ?? defaultDownloadStorageFile;
   const saveSwitchFileImpl = deps.savePrivateSwitchFile ?? defaultSavePrivateSwitchFile;
   const signedUploadImpl = deps.createSignedUploadUrl ?? defaultCreateSignedUploadUrl;
-  const resolveClientImpl = deps.resolveOrInviteClientUser ?? defaultResolveOrInviteClientUser;
+  const resolveClientImpl =
+    deps.resolveOrInviteClientUser ??
+    ((params) => defaultResolveOrInviteClientUser(params, deps.getResendKey?.()));
 
   return async (req: Request, res: Response): Promise<void> => {
     if (applyCors(req, res)) return;
@@ -284,7 +336,11 @@ export function createApiHandler(deps: ApiDependencies) {
     const normalizedPath = rawPath.startsWith('/api') ? rawPath : `/api${rawPath}`;
 
     if (req.method === 'GET' && normalizedPath === '/api/health') {
-      res.status(200).json({ status: 'ok', service: 'vedro-api', timestamp: new Date().toISOString() });
+      res.status(200).json({
+        status: 'ok',
+        service: `${AGENCY_BRAND.brandName.toLowerCase()}-api`,
+        timestamp: new Date().toISOString(),
+      });
       return;
     }
 
@@ -349,11 +405,45 @@ export function createApiHandler(deps: ApiDependencies) {
       let storedUrl: string | undefined;
 
       if (!base64Data && storedPath) {
+        const isStaff = authUser?.role === 'agent' || authUser?.role === 'admin';
+        // Strict IDOR protection before reading any private Storage object via Admin SDK
+        const userScopedMatch = storedPath.match(/^users\/([^/]+)\/switch\//);
+        if (userScopedMatch) {
+          const pathUid = userScopedMatch[1];
+          if (!authUser || (!isStaff && authUser.uid !== pathUid)) {
+            res.status(403).json({ error: 'Nemate ovlasti za čitanje traženog dokumenta.' });
+            return;
+          }
+        } else if (!/^switch-policies\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9._-]+$/.test(storedPath)) {
+          res.status(403).json({ error: 'Neispravna putanja dokumenta.' });
+          return;
+        }
+
         const downloaded = await downloadStorageImpl(storedPath);
         if (!downloaded) {
           res.status(404).json({ error: 'Dokument nije pronađen u sigurnoj pohrani.' });
           return;
         }
+
+        if (!isStaff) {
+          if (downloaded.ownerUid) {
+            if (!authUser || authUser.uid !== downloaded.ownerUid) {
+              res.status(403).json({ error: 'Nemate ovlasti za čitanje traženog dokumenta.' });
+              return;
+            }
+          } else if (!userScopedMatch) {
+            // Guest-uploaded switch-policies/* objects require the matching single-session uploadToken
+            if (
+              !downloaded.uploadToken ||
+              !parsed.data.uploadToken ||
+              parsed.data.uploadToken !== downloaded.uploadToken
+            ) {
+              res.status(403).json({ error: 'Nedostaje ili je nevažeći verifikacijski token dokumenta.' });
+              return;
+            }
+          }
+        }
+
         base64Data = downloaded.base64;
         mimeType = downloaded.mimeType;
       }
