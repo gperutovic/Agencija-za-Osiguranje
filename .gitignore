@@ -21,7 +21,12 @@ dist-ssr
 .env
 .env.production
 
-# Firebase cache & compiled functions
+# Firebase & Cloudflare Workers cache / local secrets
 .firebase/
+.wrangler/
+.dev.vars
+**/.dev.vars
 functions/lib/
 functions/node_modules/
+workers/*/node_modules/
+workers/*/.wrangler/

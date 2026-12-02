@@ -1,0 +1,22 @@
+{
+  "name": "vedro-api-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Free-tier Cloudflare Workers backend API for Vedro Insurance Agency (Gemini 3.5 Flash Lite AI Advisor & Multimodal OCR + Zero-PII FNOL Claims Tracker)",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "cf-typegen": "wrangler types",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8",
+    "wrangler": "^4.170.0"
+  }
+}

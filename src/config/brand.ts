@@ -25,6 +25,7 @@ export interface BrandConfig {
   storagePrefix: string;
   domain: string;
   siteUrl: string;
+  defaultApiBaseUrl: string;
   taglineHr: string;
   taglineEn: string;
   legalName: string;
@@ -66,6 +67,7 @@ export const BRAND_CONFIG: BrandConfig = {
   storagePrefix: 'vedro',
   domain: 'vedro-osiguranje.hr',
   siteUrl: 'https://agencija-za-osiguranje.web.app',
+  defaultApiBaseUrl: 'https://vedro-api.tradestation-hr.workers.dev',
   taglineHr: 'Osiguranje bez sitnih slova. Ugovoreno za 90 sekundi.',
   taglineEn: 'Insurance without the fine print. Bound in 90 seconds.',
   legalName: 'Vedro d.o.o. za zastupanje u osiguranju',

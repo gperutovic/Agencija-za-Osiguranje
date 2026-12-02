@@ -13,7 +13,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
-import { storageKey } from '../config/brand';
+import { BRAND_CONFIG, storageKey } from '../config/brand';
 import {
   AdvisorThreadMessage,
   AiEscalationRecord,
@@ -50,7 +50,11 @@ import {
   SEED_USERS,
 } from './seedData';
 
-const API_BASE = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || '').replace(/\/$/, '');
+const API_BASE = (
+  (import.meta.env.VITE_API_BASE_URL as string | undefined) ||
+  BRAND_CONFIG.defaultApiBaseUrl
+).replace(/\/$/, '');
+const ENABLE_FIREBASE_STORAGE = import.meta.env.VITE_ENABLE_FIREBASE_STORAGE === 'true';
 
 const USE_LOCAL_DEMO_STORE = IS_DEMO_MODE && !USE_FIREBASE_EMULATORS;
 
@@ -782,7 +786,7 @@ export const agencyRepository = {
     let storageUrl: string | undefined;
     let persistedPath: string | undefined;
 
-    if (!USE_LOCAL_DEMO_STORE) {
+    if (!USE_LOCAL_DEMO_STORE && ENABLE_FIREBASE_STORAGE) {
       // Signed-in clients upload directly to their tenant-scoped path; guests use short-lived signed upload URLs
       if (uid) {
         try {
@@ -954,6 +958,21 @@ export const agencyRepository = {
 
     try {
       await setDoc(doc(firestoreDb, 'claims', record.id), record);
+      // Register zero-PII salted digest on Worker KV so guest 2nd-factor tracking works on Spark plan
+      void fetch(`${API_BASE}/api/claims/register-tracker`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          referenceNumber: record.referenceNumber,
+          policyNumber: record.policyNumber,
+          productLine: record.productLine,
+          carrierName: record.carrierName,
+          last4Oib: record.claimantOib.slice(-4),
+          email: record.claimantEmail,
+          stageHistory: record.stageHistory,
+          updatedAt: record.updatedAt,
+        }),
+      }).catch(() => {});
       return record;
     } catch (err) {
       throw mapFirestoreError(err, 'Slanje prijave štete nije uspjelo. Pokušajte ponovno.');
@@ -1048,6 +1067,21 @@ export const agencyRepository = {
         updatedAt: now,
       });
       await updateDoc(claimRef, patch);
+      // Sync non-PII status progress to Worker KV for guest 2nd-factor tracker
+      void buildAuthApiHeaders()
+        .then((headers) =>
+          fetch(`${API_BASE}/api/claims/sync-tracker`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              referenceNumber: existing.referenceNumber,
+              stage: patch.stage,
+              stageHistory: patch.stageHistory,
+              updatedAt: patch.updatedAt,
+            }),
+          })
+        )
+        .catch(() => {});
     } catch (err) {
       if (err instanceof RepositoryError) throw err;
       throw mapFirestoreError(err, 'Ažuriranje faze štete nije uspjelo.');

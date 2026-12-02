@@ -5,7 +5,7 @@ export const FUNCTIONS_REGION = 'europe-west3';
 export const GEMINI_API_KEY = defineSecret('GEMINI_API_KEY');
 export const RESEND_API_KEY = defineSecret('RESEND_API_KEY');
 
-export const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+export const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
 export const AGENCY_BRAND = {
   brandName: 'Vedro',

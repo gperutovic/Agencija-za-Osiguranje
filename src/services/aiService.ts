@@ -1,3 +1,4 @@
+import { BRAND_CONFIG } from '../config/brand';
 import {
   AdvisorChatCard,
   AiChatMessage,
@@ -8,15 +9,18 @@ import {
 } from '../types/domain';
 import { addDaysIso } from '../utils/formatters';
 import { buildCompetingOffersFromExtracted } from '../utils/pricingEngine';
-import { agencyRepository } from './agencyRepository';
 import { firebaseAuth, getOptionalAppCheckToken } from './firebase';
 
-const API_BASE = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || '').replace(/\/$/, '');
+const API_BASE = (
+  (import.meta.env.VITE_API_BASE_URL as string | undefined) ||
+  BRAND_CONFIG.defaultApiBaseUrl
+).replace(/\/$/, '');
 
-async function buildApiHeaders(): Promise<Record<string, string>> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
+async function buildApiHeaders(includeJsonContentType = true): Promise<Record<string, string>> {
+  const headers: Record<string, string> = {};
+  if (includeJsonContentType) {
+    headers['Content-Type'] = 'application/json';
+  }
   try {
     const idToken = await firebaseAuth.currentUser?.getIdToken();
     if (idToken) headers.Authorization = `Bearer ${idToken}`;
@@ -150,18 +154,6 @@ export async function askInsuranceAdvisor(
   }
 }
 
-function fileToBase64(file: File): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = typeof reader.result === 'string' ? reader.result : '';
-      resolve(result.split(',')[1] ?? '');
-    };
-    reader.onerror = () => reject(new Error('File read error'));
-    reader.readAsDataURL(file);
-  });
-}
-
 function buildLocalFallbackPolicyParse(
   file: File,
   language: Language,
@@ -234,95 +226,53 @@ function buildLocalFallbackPolicyParse(
 }
 
 /**
- * Sends uploaded policy document to server-side `POST /api/ai/parse-policy`
- * which persists privately to Firebase Storage, runs Gemini multimodal structured OCR,
- * and computes genuine competing offers via the Pricing Engine.
+ * Sends uploaded policy document directly as multipart/form-data to server-side
+ * `POST /api/ai/parse-policy` (Cloudflare Workers Free Tier / Gemini 3.5 Flash Lite OCR)
+ * and computes genuine competing offers via the 7-insurer Croatian Pricing Engine.
  */
 export async function analyzeUploadedPolicyFile(
   file: File,
   language: Language = 'hr'
 ): Promise<PolicyParseResult> {
   try {
-    const headers = await buildApiHeaders();
-    const draftAnalysisId = `sw-${Date.now()}`;
-    let storagePath: string | undefined;
-    let storageUrl: string | undefined;
-    let uploadToken: string | undefined;
-
-    // Upload larger files (>1.5 MB) or signed-in files privately to Cloud Storage first
-    // so 2-10 MB PDFs never exceed Firebase Hosting's 10 MB HTTP body limit when base64-encoded.
-    if (file.size > 1_500_000 || firebaseAuth.currentUser) {
-      const uploaded = await agencyRepository.uploadSwitchPolicyFile(draftAnalysisId, file);
-      if (uploaded) {
-        storagePath = uploaded.storagePath;
-        storageUrl = uploaded.storageUrl;
-        uploadToken = uploaded.uploadToken;
-      }
-    }
-
-    // If Storage is not yet provisioned and file would exceed ~7 MB inline JSON limit, fall back honestly
-    if (!storagePath && file.size > 7 * 1024 * 1024) {
-      return buildLocalFallbackPolicyParse(
-        file,
-        language,
-        language === 'en'
-          ? 'Large file (>7 MB) requires Cloud Storage to be enabled — switched to manual verification.'
-          : 'Veća datoteka (>7 MB) zahtijeva aktiviranu Cloud Storage pohranu — omogućena je ručna provjera.'
-      );
-    }
-
-    const bodyPayload: Record<string, unknown> = {
-      fileName: file.name,
-      mimeType: file.type || 'application/pdf',
-      language,
-    };
-    if (storagePath) {
-      bodyPayload.storagePath = storagePath;
-      if (uploadToken) bodyPayload.uploadToken = uploadToken;
-    } else {
-      bodyPayload.base64Data = await fileToBase64(file);
-    }
+    const headers = await buildApiHeaders(false);
+    const formData = new FormData();
+    formData.append('file', file, file.name);
+    formData.append('language', language);
 
     const res = await fetch(`${API_BASE}/api/ai/parse-policy`, {
       method: 'POST',
       headers,
-      body: JSON.stringify(bodyPayload),
+      body: formData,
     });
 
     if (!res.ok) {
-      const fb = buildLocalFallbackPolicyParse(
+      return buildLocalFallbackPolicyParse(
         file,
         language,
         language === 'en'
           ? 'OCR server returned an error — switched to manual verification.'
           : 'OCR servis je vratio pogrešku — omogućena je ručna provjera.'
       );
-      return { ...fb, storagePath, storageUrl };
     }
 
     const contentType = res.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
-      const fb = buildLocalFallbackPolicyParse(
+      return buildLocalFallbackPolicyParse(
         file,
         language,
         language === 'en'
           ? 'OCR API endpoint is not deployed yet — manual verification enabled.'
           : 'AI OCR backend trenutno nije aktivan — omogućena je ručna provjera.'
       );
-      return { ...fb, storagePath, storageUrl };
     }
 
     const data = (await res.json()) as PolicyParseResult;
     if (!data.extracted) {
-      const fb = buildLocalFallbackPolicyParse(file, language, 'Invalid OCR payload');
-      return { ...fb, storagePath, storageUrl };
+      return buildLocalFallbackPolicyParse(file, language, 'Invalid OCR payload');
     }
 
-    return {
-      ...data,
-      storagePath: data.storagePath || storagePath,
-      storageUrl: data.storageUrl || storageUrl,
-    };
+    return data;
   } catch {
     return buildLocalFallbackPolicyParse(
       file,

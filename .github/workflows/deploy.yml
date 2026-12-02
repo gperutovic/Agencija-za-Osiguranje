@@ -13,7 +13,7 @@ on:
 
 jobs:
   verify_and_deploy:
-    name: Typecheck, Test, Build & Deploy to Firebase
+    name: Typecheck, Test, Build & Deploy Vedro
     runs-on: ubuntu-latest
 
     steps:
@@ -44,19 +44,21 @@ jobs:
       - name: Build Production Frontend Bundle
         run: npm run build
 
-      - name: Install Cloud Functions Dependencies
-        working-directory: functions
-        run: npm ci
+      - name: Install & Verify Cloudflare Worker API (Free-Tier Backend)
+        working-directory: workers/vedro-api
+        run: |
+          npm ci
+          npm run cf-typegen
+          npm run typecheck
+          npm run test
 
-      - name: Cloud Functions Typecheck & Build
+      - name: Install & Verify Firebase Functions v2 Codebase
         working-directory: functions
         run: |
+          npm ci
           npm run typecheck
           npm run build
-
-      - name: Cloud Functions Unit Tests
-        working-directory: functions
-        run: npm run test
+          npm run test
 
       - name: Security Rules Unit Tests (Firestore & Storage Emulators)
         run: |
@@ -71,7 +73,7 @@ jobs:
           name: dist-build
           path: dist
 
-      - name: Deploy Hosting, Firestore Rules & Indexes to Firebase
+      - name: Deploy Hosting, Firestore Rules & Indexes to Firebase (Spark Plan)
         if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
@@ -92,7 +94,7 @@ jobs:
           elif [ -n "${FIREBASE_TOKEN:-}" ]; then
             AUTH_ARGS=(--token "$FIREBASE_TOKEN")
           else
-            echo "::warning::Neither FIREBASE_SERVICE_ACCOUNT nor FIREBASE_TOKEN is configured; skipping Firebase deploy."
+            echo "::warning::Configure FIREBASE_SERVICE_ACCOUNT secret in GitHub repository settings to enable automated Hosting & Firestore deploys."
             exit 0
           fi
 
@@ -102,33 +104,14 @@ jobs:
             --non-interactive \
             "${AUTH_ARGS[@]}"
 
-      - name: Deploy Cloud Storage Rules & Cloud Functions v2 (Requires Blaze + Storage Enabled)
+      - name: Deploy Cloudflare Worker API (when CLOUDFLARE_API_TOKEN is configured)
         if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
-        continue-on-error: true
+        working-directory: workers/vedro-api
         env:
-          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          set -euo pipefail
-          AUTH_ARGS=()
-          TMP_SA=""
-          cleanup() {
-            if [ -n "$TMP_SA" ] && [ -f "$TMP_SA" ]; then rm -f "$TMP_SA"; fi
-          }
-          trap cleanup EXIT
-
-          if [ -n "${FIREBASE_SERVICE_ACCOUNT:-}" ]; then
-            TMP_SA="$(mktemp)"
-            printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$TMP_SA"
-            export GOOGLE_APPLICATION_CREDENTIALS="$TMP_SA"
-          elif [ -n "${FIREBASE_TOKEN:-}" ]; then
-            AUTH_ARGS=(--token "$FIREBASE_TOKEN")
-          else
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "CLOUDFLARE_API_TOKEN not set; skipping Worker redeploy in CI."
             exit 0
           fi
-
-          npx -y firebase-tools@latest deploy \
-            --only storage,functions \
-            --project agencija-za-osiguranje \
-            --non-interactive \
-            "${AUTH_ARGS[@]}"
+          npx wrangler deploy
