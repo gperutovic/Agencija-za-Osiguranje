@@ -47,7 +47,7 @@ jobs:
       - name: Install & Verify Cloudflare Worker API (Free-Tier Backend)
         working-directory: workers/vedro-api
         run: |
-          npm ci
+          npm install --no-audit --no-fund
           npm run cf-typegen
           npm run typecheck
           npm run test
